@@ -1,0 +1,1475 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; img-src 'none'; font-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; worker-src 'none'; media-src 'none'; manifest-src 'none'">
+  <title>Visor local del índice de sesiones</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --paper: #f5f2ea;
+      --surface: #fffdf8;
+      --ink: #17211d;
+      --muted: #4f5b55;
+      --line: #758078;
+      --accent: #145b45;
+      --accent-ink: #ffffff;
+      --danger: #962f24;
+      --warning: #6c4d12;
+      --focus: #075fba;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--paper);
+      color: var(--ink);
+      font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+      line-height: 1.5;
+    }
+    .skip-link {
+      position: absolute;
+      left: 1rem;
+      top: -5rem;
+      padding: .75rem 1rem;
+      background: var(--ink);
+      color: white;
+      z-index: 2;
+    }
+    .skip-link:focus { top: 1rem; }
+    header, main {
+      width: min(1120px, calc(100% - 40px));
+      margin-inline: auto;
+    }
+    header { padding: 40px 0 24px; border-bottom: 2px solid var(--ink); }
+    h1, h2, h3, p { overflow-wrap: anywhere; }
+    h1 {
+      margin: 0;
+      max-width: 24ch;
+      font-family: Georgia, "Times New Roman", serif;
+      font-size: clamp(1.85rem, 4vw, 3.2rem);
+      line-height: 1.1;
+      font-weight: 600;
+    }
+    header p { max-width: 68ch; margin: 16px 0 0; color: var(--muted); }
+    main { padding: 24px 0 56px; }
+    section { margin-bottom: 32px; }
+    h2 { margin: 0 0 12px; font-size: 1.15rem; }
+    h3 { margin: 0; font-size: 1rem; }
+    button, input, select {
+      min-height: 44px;
+      max-width: 100%;
+      font: inherit;
+    }
+    button {
+      border: 1px solid var(--ink);
+      border-radius: 3px;
+      padding: 9px 16px;
+      background: var(--surface);
+      color: var(--ink);
+      cursor: pointer;
+    }
+    button:hover:not(:disabled) { background: #e6eee9; }
+    button:active:not(:disabled) { transform: translateY(1px); }
+    button:disabled { cursor: not-allowed; color: var(--muted); border-color: var(--line); }
+    button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+    button.primary:hover:not(:disabled) { background: #0d4937; }
+    :focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
+    .source-controls {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+    }
+    .file-field {
+      display: grid;
+      align-content: start;
+      gap: 8px;
+      min-width: 0;
+      padding: 16px;
+      border: 1px solid var(--line);
+      background: var(--surface);
+    }
+    .file-field strong { font-weight: 650; }
+    .file-field input { width: 100%; padding: 6px; background: white; color: var(--ink); }
+    #drop-zone { margin-top: 12px; padding: 14px 16px; border: 1px dashed var(--accent); }
+    #drop-zone.active { background: #e6eee9; }
+    #source-name { margin: 12px 0 0; font-weight: 600; }
+    .state-block { padding: 16px 0; border-block: 1px solid var(--line); }
+    #app-state { margin: 0; font-size: 1.1rem; font-weight: 700; }
+    #app-state[data-state="damaged"], #app-state[data-state="error"] { color: var(--danger); }
+    #app-state[data-state="stale"], #app-state[data-state="partial"], #app-state[data-state="permission"] { color: var(--warning); }
+    #state-detail { margin: 8px 0 0; color: var(--muted); }
+    .metadata {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px 24px;
+      margin: 20px 0 0;
+    }
+    .metadata div { min-width: 0; }
+    .metadata dt { color: var(--muted); font-size: .85rem; }
+    .metadata dd { margin: 3px 0 0; overflow-wrap: anywhere; }
+    #limitations { margin: 16px 0 0; padding-left: 22px; color: var(--muted); }
+    #search-form {
+      display: grid;
+      grid-template-columns: minmax(180px, 2fr) repeat(2, minmax(140px, 1fr));
+      gap: 12px;
+      align-items: end;
+      padding: 16px;
+      background: var(--surface);
+      border: 1px solid var(--line);
+    }
+    .query-field { grid-row: span 2; }
+    .field { display: grid; gap: 5px; min-width: 0; }
+    .field input, .field select {
+      width: 100%;
+      border: 1px solid var(--line);
+      border-radius: 2px;
+      padding: 8px 10px;
+      background: white;
+      color: var(--ink);
+    }
+    .check-field { min-height: 44px; display: flex; align-items: center; gap: 10px; }
+    .check-field input { width: 22px; height: 22px; margin: 0; }
+    #search-button { width: 100%; }
+    .results-heading { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; align-items: baseline; }
+    #result-summary { color: var(--muted); margin: 0; }
+    #results { border-top: 2px solid var(--ink); margin-top: 12px; }
+    #results:empty { border-top: 0; }
+    .result {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 8px 20px;
+      padding: 18px 0;
+      border-bottom: 1px solid var(--line);
+    }
+    .result .citation { margin: 3px 0 0; color: var(--muted); font-size: .88rem; }
+    .result .snippet { grid-column: 1; margin: 4px 0; white-space: pre-wrap; }
+    .result .evidence-button { grid-column: 2; grid-row: 1 / span 3; align-self: center; }
+    #empty-results { padding: 20px; border: 1px solid var(--line); background: var(--surface); }
+    .pagination { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 16px; }
+    #page-label { min-width: 9rem; text-align: center; }
+    details { border-top: 1px solid var(--line); padding-top: 16px; }
+    summary { min-height: 44px; padding: 10px 0; cursor: pointer; font-weight: 650; }
+    pre {
+      max-width: 100%;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      font-family: ui-monospace, Consolas, monospace;
+      font-size: .88rem;
+    }
+    #canonical-json { max-height: 340px; overflow: auto; padding: 14px; background: #edf0eb; }
+    #comparison { font-weight: 650; }
+    #comparison[data-status="mismatch"] { color: var(--danger); }
+    dialog {
+      width: min(760px, calc(100% - 32px));
+      max-height: calc(100dvh - 48px);
+      padding: 24px;
+      border: 2px solid var(--ink);
+      border-radius: 4px;
+      background: var(--surface);
+      color: var(--ink);
+      box-shadow: 0 18px 60px rgb(0 0 0 / 28%);
+    }
+    dialog:modal { overscroll-behavior: contain; }
+    dialog::backdrop { background: rgb(23 33 29 / 60%); overflow: hidden; overscroll-behavior: contain; }
+    .dialog-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 20px; }
+    .context-turn { padding: 10px 0; border-top: 1px solid var(--line); }
+    .context-turn p { margin: 4px 0; }
+    .evidence-record { padding: 12px 0; border-top: 1px solid var(--line); }
+    .evidence-record dl { display: grid; grid-template-columns: 8rem minmax(0, 1fr); gap: 4px 12px; }
+    .evidence-record dd { margin: 0; overflow-wrap: anywhere; }
+    .visually-hidden {
+      position: absolute;
+      clip-path: inset(50%);
+      overflow: hidden;
+      width: 1px;
+      height: 1px;
+      margin: -1px;
+      padding: 0;
+      border: 0;
+      white-space: nowrap;
+    }
+    @media (min-width: 721px) and (max-width: 1050px) {
+      .metadata { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      #search-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .query-field { grid-column: 1 / -1; grid-row: auto; }
+    }
+    @media (max-width: 720px) {
+      header, main { width: min(100% - 28px, 1120px); }
+      header { padding-top: 28px; }
+      .source-controls, #search-form, .metadata { grid-template-columns: 1fr; }
+      .query-field { grid-row: auto; }
+      .file-field, #search-form { padding: 12px; }
+      .result { grid-template-columns: 1fr; gap: 8px; }
+      .result .evidence-button { grid-column: 1; grid-row: auto; justify-self: stretch; }
+      .pagination { align-items: stretch; }
+      .pagination button { flex: 1 1 9rem; }
+      #page-label { flex: 1 1 100%; }
+      dialog { padding: 18px; }
+      .dialog-actions button { flex: 1 1 12rem; }
+      .evidence-record dl { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <a class="skip-link" href="#main">Saltar al contenido</a>
+  <header>
+    <h1>Visor local del índice de sesiones</h1>
+    <p>Abre una proyección sintética en carpeta o ZIP. La validación, la búsqueda y la lectura ocurren en este navegador, sin red ni escritura en la fuente.</p>
+  </header>
+  <main id="main" tabindex="-1">
+    <section aria-labelledby="source-title">
+      <h2 id="source-title">Fuente local</h2>
+      <div class="source-controls">
+        <label class="file-field" for="folder-input">
+          <strong>Abrir carpeta de proyección</strong>
+          <span>Debe contener manifest.json, projection.json y canonical-responses.json.</span>
+          <input id="folder-input" type="file" webkitdirectory directory>
+        </label>
+        <label class="file-field" for="zip-input">
+          <strong>Abrir ZIP local</strong>
+          <span>Almacenado o deflate, hasta 16 MiB y 64 entradas.</span>
+          <input id="zip-input" type="file" accept=".zip,application/zip">
+        </label>
+      </div>
+      <div id="drop-zone">También puedes soltar aquí un ZIP. La carpeta sigue disponible como alternativa de teclado.</div>
+      <p id="source-name">Sin seleccionar</p>
+    </section>
+
+    <section class="state-block" aria-labelledby="projection-title">
+      <h2 id="projection-title">Estado de la proyección</h2>
+      <p id="app-state" data-state="empty" role="status" aria-live="polite">Vacío</p>
+      <p id="state-detail">Selecciona una carpeta o un ZIP para validar la proyección.</p>
+      <dl class="metadata">
+        <div><dt>Generación</dt><dd id="generation">Sin cargar</dd></div>
+        <div><dt>Empresa</dt><dd id="company">Sin cargar</dd></div>
+        <div><dt>Alcance</dt><dd id="scope">Sin cargar</dd></div>
+        <div><dt>Cobertura</dt><dd id="coverage">Sin cargar</dd></div>
+        <div><dt>Clasificación</dt><dd id="classification">Sin cargar</dd></div>
+        <div><dt>Audiencia</dt><dd id="audience">Sin cargar</dd></div>
+        <div><dt>Hash del manifiesto fuente</dt><dd id="source-hash">Sin cargar</dd></div>
+        <div><dt>Hash de contenido</dt><dd id="content-hash">Sin cargar</dd></div>
+        <div><dt>Creación</dt><dd id="created-at">Sin cargar</dd></div>
+      </dl>
+      <ul id="limitations"></ul>
+    </section>
+
+    <search aria-labelledby="search-title">
+      <h2 id="search-title">Consulta canónica</h2>
+      <form id="search-form">
+        <div class="field query-field">
+          <label for="query">Frase o palabras con prefijo</label>
+          <input id="query" type="search" value="regla color" autocomplete="off" disabled>
+        </div>
+        <div class="field">
+          <label for="date-filter">Fecha, opcional</label>
+          <input id="date-filter" type="date" disabled>
+        </div>
+        <div class="field">
+          <label for="chat-filter">Conversación, UUID o alias</label>
+          <input id="chat-filter" type="text" autocomplete="off" disabled>
+        </div>
+        <div class="field">
+          <label for="branch-filter">Rama</label>
+          <select id="branch-filter" disabled>
+            <option value="">Todas las permitidas</option>
+            <option value="activa">Activa</option>
+            <option value="descartada">Descartada</option>
+            <option value="incierta">Incierta</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="context-size">Turnos de contexto</label>
+          <select id="context-size" disabled>
+            <option value="0">0</option>
+            <option value="1" selected>1</option>
+            <option value="2">2</option>
+          </select>
+        </div>
+        <label class="check-field" for="include-discarded">
+          <input id="include-discarded" type="checkbox" disabled>
+          Incluir ramas descartadas e inciertas
+        </label>
+        <button id="search-button" class="primary" type="submit" disabled>Buscar en esta generación</button>
+      </form>
+    </search>
+
+    <section aria-labelledby="results-title">
+      <div class="results-heading">
+        <h2 id="results-title">Resultados</h2>
+        <p id="result-summary">Sin consulta ejecutada</p>
+      </div>
+      <div id="results"></div>
+      <p id="empty-results" hidden>No hay coincidencias con estos filtros. Cambia la consulta o abre otra proyección.</p>
+      <nav class="pagination" aria-label="Paginación de resultados">
+        <button id="previous-page" type="button" disabled>Página anterior</button>
+        <span id="page-label" aria-live="polite">Página 0 de 0</span>
+        <button id="next-page" type="button" disabled>Página siguiente</button>
+      </nav>
+    </section>
+
+    <details>
+      <summary>Respuesta canónica y comparación</summary>
+      <p id="comparison" data-status="none">Sin comparación ejecutada.</p>
+      <pre id="canonical-json" tabindex="0" role="region" aria-label="Respuesta canónica JSON"></pre>
+    </details>
+  </main>
+
+  <dialog id="evidence-dialog" aria-labelledby="evidence-title">
+    <h2 id="evidence-title">Evidencia</h2>
+    <p id="evidence-citation"></p>
+    <pre id="evidence-text"></pre>
+    <div id="evidence-context"></div>
+    <div id="evidence-records"></div>
+    <div class="dialog-actions">
+      <button id="continuation-button" class="primary" type="button">Preparar continuidad</button>
+      <button id="evidence-close" type="button" autofocus>Cerrar evidencia</button>
+    </div>
+  </dialog>
+
+  <dialog id="continuation-dialog" aria-labelledby="continuation-title">
+    <h2 id="continuation-title">Continuidad preparada</h2>
+    <pre id="continuation-text"></pre>
+    <div class="dialog-actions">
+      <button id="continuation-close" type="button" autofocus>Cerrar continuidad</button>
+    </div>
+  </dialog>
+
+  <script>
+    (() => {
+      'use strict';
+
+      const MAX_ZIP_BYTES = 16777216;
+      const MAX_ENTRIES = 64;
+      const MAX_ENTRY_BYTES = 8388608;
+      const MAX_TOTAL_BYTES = 16777216;
+      const REQUIRED_FILES = ['manifest.json', 'projection.json', 'canonical-responses.json'];
+      const MANIFEST_SCHEMA = 'memory-index.viewer-manifest.v1';
+      const PROJECTION_SCHEMA = 'memory-index.viewer-projection.v1';
+      const RESPONSES_SCHEMA = 'memory-index.canonical-responses.v1';
+      const RESPONSE_SCHEMA = 'memory-index.canonical-response.v1';
+      const PACKAGE_SECTIONS = ['Qué es', 'Decidido y vigente', 'Superado', 'Pendiente o en conflicto', 'Archivos clave', 'Dónde seguir leyendo'];
+      const EVENT_REQUIRED = ['fuente', 'empresa', 'sensibilidad', 'tipo_evento', 'chat_id', 'mensaje_id', 'padre_id', 'rol', 'texto', 'herramientas', 'fecha', 'modelo', 'rama_activa', 'adjuntos', 'manifiesto_generacion', 'manifiesto_sha256', 'sensibilidad_origen'];
+      const EVENT_OPTIONAL = ['razonamiento', 'surface_status', 'linaje'];
+      const RESPONSE_FIELDS = ['schemaVersion', 'requestId', 'projectionId', 'sourceGenerationId', 'scope', 'empresa', 'audience', 'createdAt', 'sourceManifestHash', 'contentHash', 'classification', 'operation', 'request', 'coverage', 'limitations', 'citations', 'snippets', 'page'];
+      const $ = (id) => document.getElementById(id);
+      const encoder = new TextEncoder();
+      const decoder = new TextDecoder('utf-8', { fatal: true });
+      const state = {
+        loadId: 0,
+        projection: null,
+        manifest: null,
+        responses: null,
+        rows: [],
+        byChat: new Map(),
+        indexDigest: '',
+        baseState: 'ready',
+        currentRequest: null,
+        currentResponse: null,
+        currentEvidence: null,
+      };
+
+      class ViewerError extends Error {
+        constructor(kind, detail) {
+          super(detail);
+          this.kind = kind;
+          this.detail = detail;
+        }
+      }
+
+      function fail(kind, detail) {
+        throw new ViewerError(kind, detail);
+      }
+
+      class StaleOperation extends Error {}
+
+      function captureOperation() {
+        if (!state.projection) return null;
+        return {
+          loadId: state.loadId,
+          projectionId: state.projection.projectionId,
+          sourceGenerationId: state.projection.sourceGenerationId,
+          contentHash: state.projection.contentHash,
+        };
+      }
+
+      function assertOperationCurrent(context) {
+        if (!context || state.loadId !== context.loadId || !state.projection
+          || state.projection.projectionId !== context.projectionId
+          || state.projection.sourceGenerationId !== context.sourceGenerationId
+          || state.projection.contentHash !== context.contentHash) {
+          throw new StaleOperation();
+        }
+      }
+
+      async function awaitOperation(context, promise) {
+        try {
+          const value = await promise;
+          assertOperationCurrent(context);
+          return value;
+        } catch (error) {
+          assertOperationCurrent(context);
+          throw error;
+        }
+      }
+
+      function isObject(value) {
+        return value !== null && typeof value === 'object' && !Array.isArray(value);
+      }
+
+      function nonEmptyString(value) {
+        return typeof value === 'string' && value.length > 0;
+      }
+
+      function validHash(value) {
+        return typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
+      }
+
+      function validUuid(value) {
+        return typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value);
+      }
+
+      function validDate(value) {
+        if (typeof value !== 'string') return false;
+        const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(Z|[+-]\d{2}:\d{2})$/.exec(value);
+        if (!match) return false;
+        const [year, month, day, hour, minute, second] = match.slice(1, 7).map(Number);
+        if (year < 1 || month < 1 || month > 12 || day < 1 || hour > 23 || minute > 59 || second > 59) return false;
+        if (day > new Date(Date.UTC(year, month, 0)).getUTCDate()) return false;
+        if (match[7] !== 'Z') {
+          const [offsetHour, offsetMinute] = match[7].slice(1).split(':').map(Number);
+          if (offsetHour > 23 || offsetMinute > 59) return false;
+        }
+        return !Number.isNaN(Date.parse(value));
+      }
+
+      function stableStringify(value, depth = 0) {
+        if (depth > 100) fail('damaged', 'Entrada dañada: anidamiento JSON excesivo.');
+        if (value === null || typeof value !== 'object') return JSON.stringify(value);
+        if (Array.isArray(value)) return '[' + value.map((item) => stableStringify(item, depth + 1)).join(',') + ']';
+        return '{' + Object.keys(value).sort().map((key) => JSON.stringify(key) + ':' + stableStringify(value[key], depth + 1)).join(',') + '}';
+      }
+
+      async function sha256Bytes(bytes) {
+        if (!globalThis.crypto?.subtle) fail('error', 'Este navegador no ofrece SHA-256 en contexto local compatible.');
+        const hash = await crypto.subtle.digest('SHA-256', bytes);
+        return Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, '0')).join('');
+      }
+
+      async function sha256Text(text) {
+        return sha256Bytes(encoder.encode(text));
+      }
+
+      function makeElement(tag, text, className) {
+        const node = document.createElement(tag);
+        if (text !== undefined) node.textContent = text;
+        if (className) node.className = className;
+        return node;
+      }
+
+      const STATE_LABELS = {
+        empty: 'Vacío',
+        loading: 'Cargando',
+        ready: 'Proyección validada',
+        error: 'Error',
+        damaged: 'Proyección dañada',
+        permission: 'Sin permiso',
+        stale: 'Proyección desactualizada',
+        partial: 'Cobertura parcial',
+      };
+
+      function setAppState(kind, detail) {
+        $('app-state').dataset.state = kind;
+        $('app-state').textContent = STATE_LABELS[kind] || STATE_LABELS.error;
+        $('state-detail').textContent = detail;
+      }
+
+      function closeDialog(id) {
+        const dialog = $(id);
+        if (dialog.open) dialog.close();
+      }
+
+      function setSearchEnabled(enabled) {
+        for (const id of ['query', 'date-filter', 'chat-filter', 'branch-filter', 'context-size', 'include-discarded', 'search-button']) {
+          $(id).disabled = !enabled;
+        }
+      }
+
+      function clearOutput() {
+        $('results').replaceChildren();
+        $('result-summary').textContent = 'Sin consulta ejecutada';
+        $('empty-results').hidden = true;
+        $('canonical-json').textContent = '';
+        $('comparison').dataset.status = 'none';
+        $('comparison').textContent = 'Sin comparación ejecutada.';
+        $('page-label').textContent = 'Página 0 de 0';
+        $('previous-page').disabled = true;
+        $('next-page').disabled = true;
+        state.currentRequest = null;
+        state.currentResponse = null;
+        state.currentEvidence = null;
+      }
+
+      function clearProjection() {
+        state.projection = null;
+        state.manifest = null;
+        state.responses = null;
+        state.rows = [];
+        state.byChat = new Map();
+        state.indexDigest = '';
+        setSearchEnabled(false);
+        for (const id of ['generation', 'company', 'scope', 'coverage', 'classification', 'audience', 'source-hash', 'content-hash', 'created-at']) {
+          $(id).textContent = 'Sin cargar';
+        }
+        $('limitations').replaceChildren();
+        closeDialog('continuation-dialog');
+        closeDialog('evidence-dialog');
+        for (const id of ['evidence-citation', 'evidence-text', 'evidence-context', 'evidence-records', 'continuation-text']) {
+          $(id).textContent = '';
+        }
+        $('continuation-button').disabled = true;
+        clearOutput();
+      }
+
+      function readyKind() {
+        if (state.manifest.latestGenerationId !== state.projection.sourceGenerationId) return 'stale';
+        if (state.projection.coverage.status === 'partial') return 'partial';
+        return 'ready';
+      }
+
+      function showReadyState() {
+        const kind = readyKind();
+        state.baseState = kind;
+        if (kind === 'stale') {
+          setAppState(kind, 'Proyección desactualizada: la fuente declara una generación más reciente. Regenere antes de usarla como referencia.');
+        } else if (kind === 'partial') {
+          setAppState(kind, 'Cobertura parcial: la proyección declara limitaciones que debes revisar antes de continuar.');
+        } else {
+          setAppState(kind, 'Esquema, proyección y hashes verificados localmente.');
+        }
+      }
+
+      function renderProjection(sourceName) {
+        const projection = state.projection;
+        $('source-name').textContent = sourceName;
+        $('generation').textContent = projection.sourceGenerationId;
+        $('company').textContent = projection.empresa;
+        $('scope').textContent = projection.scope.kind + ': ' + projection.scope.id;
+        $('coverage').textContent = projection.coverage.status;
+        $('classification').textContent = projection.classification;
+        $('audience').textContent = projection.audience;
+        $('source-hash').textContent = projection.sourceManifestHash;
+        $('content-hash').textContent = projection.contentHash;
+        $('created-at').textContent = projection.createdAt;
+        const limitations = $('limitations');
+        limitations.replaceChildren();
+        for (const limitation of projection.limitations) limitations.append(makeElement('li', limitation));
+        setSearchEnabled(true);
+        showReadyState();
+      }
+
+      function handleSourceError(error) {
+        clearProjection();
+        if (error instanceof ViewerError) {
+          setAppState(error.kind, error.detail);
+        } else if (error?.name === 'NotAllowedError' || error?.name === 'SecurityError') {
+          setAppState('permission', 'Sin permiso para leer esta fuente. Autoriza el acceso local o elige otra copia.');
+        } else {
+          setAppState('error', 'No se pudo completar la lectura local. Reintenta con otra copia o un navegador compatible.');
+        }
+      }
+
+      function normalizeEntryName(name) {
+        if (!nonEmptyString(name) || name.length > 512 || /[\\\0-\x1f]/.test(name)) fail('damaged', 'Entrada dañada: nombre de ruta no válido.');
+        const normalized = name.normalize('NFC');
+        if (normalized.startsWith('/') || /^[a-z]:/i.test(normalized)) fail('damaged', 'Entrada dañada: ruta absoluta no permitida.');
+        const parts = normalized.split('/');
+        if (parts.some((part) => !part || part === '.' || part === '..')) fail('damaged', 'Entrada dañada: traversal o segmento vacío.');
+        return parts.join('/');
+      }
+
+      function decodeJson(bytes) {
+        try {
+          return JSON.parse(decoder.decode(bytes));
+        } catch {
+          fail('damaged', 'Entrada dañada: JSON o UTF-8 no válido.');
+        }
+      }
+
+      function assertExactFiles(files) {
+        const names = Array.from(files.keys()).sort();
+        if (names.length !== REQUIRED_FILES.length || !REQUIRED_FILES.every((name) => files.has(name))) {
+          fail('damaged', 'Fuente dañada: faltan archivos obligatorios o hay entradas no permitidas.');
+        }
+      }
+
+      function validateManifest(manifest) {
+        if (!isObject(manifest) || manifest.schemaVersion !== MANIFEST_SCHEMA) fail('damaged', 'Manifiesto dañado: esquema desconocido.');
+        const fields = ['schemaVersion', 'projectionId', 'sourceGenerationId', 'latestGenerationId', 'sourceManifestHash', 'files'];
+        if (Object.keys(manifest).some((key) => !fields.includes(key))) fail('damaged', 'Manifiesto dañado: campos desconocidos.');
+        for (const key of ['projectionId', 'sourceGenerationId', 'latestGenerationId']) {
+          if (!nonEmptyString(manifest[key]) || !/^[A-Za-z0-9._-]+$/.test(manifest[key])) fail('damaged', 'Manifiesto dañado: generación o identificador no válido.');
+        }
+        if (!validHash(manifest.sourceManifestHash) || !isObject(manifest.files)) fail('damaged', 'Manifiesto dañado: hash o inventario no válido.');
+        if (Object.keys(manifest.files).sort().join('|') !== 'canonical-responses.json|projection.json') fail('damaged', 'Manifiesto dañado: inventario incompleto.');
+      }
+
+      function hasCredential(value, depth = 0) {
+        if (depth > 100) fail('damaged', 'Entrada dañada: anidamiento JSON excesivo.');
+        if (typeof value === 'string') {
+          const lowered = value.toLowerCase();
+          if (['synthetic-credential-canary', 'credential-like-placeholder', 'canary_credential_simulated'].some((marker) => lowered.includes(marker))) return true;
+          return /(?:password|passwd|secret|token|api[_-]?key|credential)\s*[:=]/i.test(value)
+            || /\bbearer\s+[a-z0-9._~+/=-]{8,}/i.test(value)
+            || /\bsk-[a-z0-9]{10,}/i.test(value)
+            || /-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(value);
+        }
+        if (Array.isArray(value)) return value.some((item) => hasCredential(item, depth + 1));
+        if (isObject(value)) return Object.values(value).some((item) => hasCredential(item, depth + 1));
+        return false;
+      }
+
+      function validateTools(tools) {
+        if (!Array.isArray(tools)) fail('damaged', 'Evento dañado: herramientas no válidas.');
+        for (const tool of tools) {
+          if (!isObject(tool) || Object.keys(tool).sort().join('|') !== 'comando|nombre') fail('damaged', 'Evento rechazado: resultado de herramienta no permitido.');
+          if (!nonEmptyString(tool.nombre) || typeof tool.comando !== 'string') fail('damaged', 'Evento dañado: herramienta no válida.');
+        }
+      }
+
+      function validateAttachments(attachments) {
+        if (!Array.isArray(attachments)) fail('damaged', 'Evento dañado: adjuntos no válidos.');
+        for (const item of attachments) {
+          if (!isObject(item) || !['no_incluido', 'metadatos'].includes(item.estado)) fail('damaged', 'Evento dañado: adjunto no válido.');
+          if (Object.keys(item).some((key) => !['estado', 'nombre', 'sha256'].includes(key))) fail('damaged', 'Evento dañado: campos de adjunto desconocidos.');
+          if ('sha256' in item && !validHash(item.sha256)) fail('damaged', 'Evento dañado: hash de adjunto no válido.');
+          if ('nombre' in item && typeof item.nombre !== 'string') fail('damaged', 'Evento dañado: nombre de adjunto no válido.');
+        }
+      }
+
+      function validateEvent(event, projection) {
+        if (!isObject(event)) fail('damaged', 'Evento dañado: se esperaba un objeto.');
+        for (const field of EVENT_REQUIRED) if (!(field in event)) fail('damaged', 'Evento dañado: faltan campos obligatorios.');
+        if (Object.keys(event).some((key) => !EVENT_REQUIRED.includes(key) && !EVENT_OPTIONAL.includes(key))) fail('damaged', 'Evento dañado: campos desconocidos.');
+        if (!['claude', 'chatgpt', 'faberloom', 'synthetic'].includes(event.fuente)) fail('damaged', 'Evento dañado: fuente desconocida.');
+        if (!nonEmptyString(event.empresa)) fail('damaged', 'Evento dañado: empresa desconocida.');
+        if (!['normal', 'revisar', 'alta'].includes(event.sensibilidad)) fail('damaged', 'Evento dañado: sensibilidad desconocida.');
+        if (event.sensibilidad !== 'normal') fail('permission', 'Sin permiso: la proyección contiene evidencia sensible retirada para esta audiencia.');
+        if (!['mensaje', 'archivo_escrito', 'tarea', 'aprobacion', 'rutina'].includes(event.tipo_evento)) fail('damaged', 'Evento dañado: tipo desconocido.');
+        if (!validUuid(event.chat_id) || !nonEmptyString(event.mensaje_id)) fail('damaged', 'Evento dañado: identidad no válida.');
+        if (event.padre_id !== null && !nonEmptyString(event.padre_id)) fail('damaged', 'Evento dañado: padre no válido.');
+        if (!['usuario', 'asistente', 'herramienta', 'sistema'].includes(event.rol) || typeof event.texto !== 'string') fail('damaged', 'Evento dañado: rol o texto no válido.');
+        if ('razonamiento' in event && event.razonamiento !== null && typeof event.razonamiento !== 'string') fail('damaged', 'Evento dañado: razonamiento no válido.');
+        validateTools(event.herramientas);
+        if (!validDate(event.fecha)) fail('damaged', 'Evento dañado: fecha sin zona válida.');
+        if (event.modelo !== null && typeof event.modelo !== 'string') fail('damaged', 'Evento dañado: modelo no válido.');
+        if (!['si', 'no', 'incierta'].includes(event.rama_activa)) fail('damaged', 'Evento dañado: rama no válida.');
+        if ('surface_status' in event && !['current', 'shadowed', 'log-only', 'not-applicable'].includes(event.surface_status)) fail('damaged', 'Evento dañado: estado de superficie no válido.');
+        validateAttachments(event.adjuntos);
+        if (event.linaje !== undefined && event.linaje !== null) {
+          if (!isObject(event.linaje) || Object.keys(event.linaje).sort().join('|') !== 'inheritedEventCount|parentSession' || !validUuid(event.linaje.parentSession) || !Number.isInteger(event.linaje.inheritedEventCount) || event.linaje.inheritedEventCount < 0) fail('damaged', 'Evento dañado: linaje no válido.');
+        }
+        if (!nonEmptyString(event.manifiesto_generacion) || !validHash(event.manifiesto_sha256)) fail('damaged', 'Evento dañado: generación o hash no válido.');
+        if (!['manifiesto', 'regla_fija', 'decision_ceo'].includes(event.sensibilidad_origen)) fail('damaged', 'Evento dañado: origen de sensibilidad no válido.');
+        if (event.empresa !== projection.empresa || event.manifiesto_generacion !== projection.sourceGenerationId || event.manifiesto_sha256 !== projection.sourceManifestHash || event.sensibilidad_origen !== projection.sensibilidad_origen) fail('damaged', 'Evento dañado: mezcla de empresa, generación o sensibilidad.');
+        if (hasCredential(event)) fail('damaged', 'Contenido rechazado por la política de credenciales.');
+      }
+
+      function validateEvidence(records, projection) {
+        if (!Array.isArray(records)) fail('damaged', 'Evidencia dañada: inventario no válido.');
+        const fields = ['section', 'text', 'chatUuid', 'messageUuid', 'turno', 'fecha', 'branch', 'state', 'object', 'value', 'scope'];
+        const messages = new Map();
+        for (const event of projection.events) {
+          if (event.tipo_evento === 'mensaje') messages.set(event.chat_id + '#' + event.mensaje_id, event);
+        }
+        const turns = buildTurns(projection);
+        for (const record of records) {
+          if (!isObject(record) || fields.some((field) => !(field in record)) || Object.keys(record).some((field) => !fields.includes(field))) fail('damaged', 'Evidencia dañada: campos obligatorios o desconocidos.');
+          if (!PACKAGE_SECTIONS.includes(record.section) || !nonEmptyString(record.text) || !validUuid(record.chatUuid) || !nonEmptyString(record.messageUuid)) fail('damaged', 'Evidencia dañada: sección o identidad no válida.');
+          const event = messages.get(record.chatUuid + '#' + record.messageUuid);
+          if (!event) fail('damaged', 'Evidencia dañada: cita no resoluble.');
+          const branch = { si: 'activa', no: 'descartada', incierta: 'incierta' }[event.rama_activa];
+          if (record.fecha !== event.fecha || record.branch !== branch) fail('damaged', 'Evidencia dañada: fecha o rama divergente.');
+          if (!nonEmptyString(record.state) || !nonEmptyString(record.object) || record.value === null || record.value === undefined || !nonEmptyString(record.scope)) fail('damaged', 'Evidencia dañada: metadatos incompletos.');
+          const turn = turns.find((item) => item.message_uuid === record.messageUuid);
+          if (!turn || !Number.isInteger(record.turno) || turn.turno !== record.turno) fail('damaged', 'Evidencia dañada: turno divergente.');
+          if (hasCredential(record)) fail('damaged', 'Contenido rechazado por la política de credenciales.');
+        }
+      }
+
+      function validateProjection(projection) {
+        if (!isObject(projection) || projection.schemaVersion !== PROJECTION_SCHEMA) fail('damaged', 'Proyección dañada: esquema desconocido.');
+        const required = ['schemaVersion', 'projectionId', 'sourceGenerationId', 'scope', 'empresa', 'audience', 'createdAt', 'sourceManifestHash', 'contentHash', 'classification', 'sensibilidad_origen', 'coverage', 'limitations', 'fixtureNotes', 'chatAliases', 'evidence', 'events'];
+        const optional = ['publicApprovalRef'];
+        for (const field of required) if (!(field in projection)) fail('damaged', 'Proyección dañada: faltan campos obligatorios.');
+        if (Object.keys(projection).some((key) => !required.includes(key) && !optional.includes(key))) fail('damaged', 'Proyección dañada: campos desconocidos.');
+        if (!nonEmptyString(projection.projectionId) || !/^[A-Za-z0-9._-]+$/.test(projection.projectionId)) fail('damaged', 'Proyección dañada: identificador no válido.');
+        if (!nonEmptyString(projection.sourceGenerationId) || !/^[A-Za-z0-9._-]+$/.test(projection.sourceGenerationId)) fail('damaged', 'Proyección dañada: generación no válida.');
+        if (!isObject(projection.scope) || !nonEmptyString(projection.scope.kind) || !nonEmptyString(projection.scope.id)) fail('damaged', 'Proyección dañada: alcance no válido.');
+        if (!nonEmptyString(projection.empresa) || !validDate(projection.createdAt)) fail('damaged', 'Proyección dañada: empresa o fecha no válida.');
+        if (!validHash(projection.sourceManifestHash) || !validHash(projection.contentHash)) fail('damaged', 'Proyección dañada: hash no válido.');
+        if (projection.audience !== 'viewer') fail('permission', 'Sin permiso: la audiencia de esta proyección no corresponde al visor.');
+        if (!['PRIVATE', 'PUBLIC'].includes(projection.classification)) fail('permission', 'Sin permiso: la clasificación no permite abrir esta proyección en el visor.');
+        if (projection.classification === 'PUBLIC' && !nonEmptyString(projection.publicApprovalRef)) fail('permission', 'Sin permiso: falta la aprobación pública de la proyección.');
+        if (!['manifiesto', 'regla_fija', 'decision_ceo'].includes(projection.sensibilidad_origen)) fail('damaged', 'Proyección dañada: origen de sensibilidad no válido.');
+        if (!isObject(projection.coverage) || !['complete', 'partial'].includes(projection.coverage.status) || Object.keys(projection.coverage).some((key) => key !== 'status')) fail('damaged', 'Proyección dañada: cobertura no válida.');
+        if (!Array.isArray(projection.limitations) || projection.limitations.some((item) => typeof item !== 'string')) fail('damaged', 'Proyección dañada: limitaciones no válidas.');
+        if (!Array.isArray(projection.fixtureNotes) || projection.fixtureNotes.some((item) => typeof item !== 'string')) fail('damaged', 'Proyección dañada: notas del fixture no válidas.');
+        if (!isObject(projection.chatAliases) || !Array.isArray(projection.events)) fail('damaged', 'Proyección dañada: alias o eventos no válidos.');
+        const messageChats = new Set();
+        const messageIds = new Set();
+        for (const event of projection.events) {
+          validateEvent(event, projection);
+          if (event.tipo_evento === 'mensaje') {
+            messageChats.add(event.chat_id);
+            if (messageIds.has(event.mensaje_id)) fail('damaged', 'Proyección dañada: mensaje duplicado.');
+            messageIds.add(event.mensaje_id);
+          }
+        }
+        const aliasKeys = Object.keys(projection.chatAliases);
+        if (aliasKeys.some((key) => !validUuid(key) || !messageChats.has(key) || !nonEmptyString(projection.chatAliases[key])) || aliasKeys.length !== messageChats.size) fail('damaged', 'Proyección dañada: alias de conversación incompletos.');
+        validateEvidence(projection.evidence, projection);
+      }
+
+      function validateResponses(responses, projection) {
+        if (!isObject(responses) || responses.schemaVersion !== RESPONSES_SCHEMA || !Array.isArray(responses.responses)) fail('damaged', 'Respuestas dañadas: esquema desconocido.');
+        if (Object.keys(responses).sort().join('|') !== 'projectionId|responses|schemaVersion|sourceGenerationId') fail('damaged', 'Respuestas dañadas: campos desconocidos.');
+        if (responses.projectionId !== projection.projectionId || responses.sourceGenerationId !== projection.sourceGenerationId) fail('damaged', 'Respuestas dañadas: generación mezclada.');
+        for (const response of responses.responses) {
+          if (!isObject(response) || response.schemaVersion !== RESPONSE_SCHEMA || RESPONSE_FIELDS.some((field) => !(field in response))) fail('damaged', 'Respuesta dañada: campos obligatorios ausentes.');
+          for (const key of ['projectionId', 'sourceGenerationId', 'scope', 'empresa', 'audience', 'createdAt', 'sourceManifestHash', 'contentHash', 'classification']) {
+            if (stableStringify(response[key]) !== stableStringify(projection[key])) fail('damaged', 'Respuesta dañada: metadatos de proyección divergentes.');
+          }
+          if (!nonEmptyString(response.requestId) || !['buscar', 'leer_evidencia', 'preparar_continuidad'].includes(response.operation) || !isObject(response.request)) fail('damaged', 'Respuesta dañada: operación o solicitud no válida.');
+          if (!isObject(response.coverage) || !Array.isArray(response.limitations) || !Array.isArray(response.citations) || !Array.isArray(response.snippets) || !isObject(response.page)) fail('damaged', 'Respuesta dañada: cobertura, citas o paginación no válidas.');
+        }
+      }
+
+      async function validateBundle(files) {
+        assertExactFiles(files);
+        const manifest = decodeJson(files.get('manifest.json'));
+        validateManifest(manifest);
+        for (const name of ['projection.json', 'canonical-responses.json']) {
+          const expected = manifest.files[name];
+          const bytes = files.get(name);
+          if (!isObject(expected) || expected.bytes !== bytes.length || !validHash(expected.sha256)) fail('damaged', 'Manifiesto dañado: tamaño o hash declarado no válido.');
+          const actual = await sha256Bytes(bytes);
+          if (actual !== expected.sha256) fail('damaged', 'Fuente dañada: el hash de un archivo no coincide con el manifiesto.');
+        }
+        const projection = decodeJson(files.get('projection.json'));
+        validateProjection(projection);
+        const suppliedHash = projection.contentHash;
+        const unsigned = {};
+        for (const [key, value] of Object.entries(projection)) if (key !== 'contentHash') unsigned[key] = value;
+        const calculatedHash = await sha256Text(stableStringify(unsigned));
+        if (calculatedHash !== suppliedHash) fail('damaged', 'Proyección dañada: contentHash no coincide con el contenido.');
+        if (manifest.projectionId !== projection.projectionId || manifest.sourceGenerationId !== projection.sourceGenerationId || manifest.sourceManifestHash !== projection.sourceManifestHash) fail('damaged', 'Manifiesto dañado: la proyección no coincide con su generación.');
+        const responses = decodeJson(files.get('canonical-responses.json'));
+        validateResponses(responses, projection);
+        return { manifest, projection, responses };
+      }
+
+      function buildTurns(projection) {
+        const turns = [];
+        const grouped = new Map();
+        projection.events.forEach((event, index) => {
+          if (event.tipo_evento !== 'mensaje') return;
+          if (!grouped.has(event.chat_id)) grouped.set(event.chat_id, []);
+          grouped.get(event.chat_id).push({ event, index });
+        });
+        for (const chatUuid of Array.from(grouped.keys()).sort()) {
+          const ordered = grouped.get(chatUuid).sort((left, right) => left.event.fecha.localeCompare(right.event.fecha) || left.index - right.index);
+          ordered.forEach(({ event }, index) => {
+            turns.push({
+              message_uuid: event.mensaje_id,
+              chat_uuid: chatUuid,
+              chat_alias: projection.chatAliases[chatUuid] || null,
+              turno: index + 1,
+              fecha: event.fecha,
+              rol: event.rol,
+              branch: { si: 'activa', no: 'descartada', incierta: 'incierta' }[event.rama_activa],
+              text: event.texto,
+            });
+          });
+        }
+        return turns;
+      }
+
+      async function buildIndex(projection) {
+        const turns = buildTurns(projection);
+        const rows = turns.filter((row) => row.rol !== 'herramienta');
+        const byChat = new Map();
+        for (const row of rows) {
+          if (!byChat.has(row.chat_uuid)) byChat.set(row.chat_uuid, []);
+          byChat.get(row.chat_uuid).push(row);
+        }
+        for (const rowsForChat of byChat.values()) rowsForChat.sort((left, right) => left.turno - right.turno || left.message_uuid.localeCompare(right.message_uuid));
+        const snapshot = rows.map((row) => ({ ...row })).sort((left, right) => left.chat_uuid.localeCompare(right.chat_uuid) || left.turno - right.turno || left.message_uuid.localeCompare(right.message_uuid));
+        const payload = {
+          companyId: projection.empresa,
+          manifestGeneration: projection.sourceGenerationId,
+          manifestSha256: projection.sourceManifestHash,
+          sensitivitySource: projection.sensibilidad_origen,
+          rows: snapshot,
+        };
+        return { rows, byChat, indexDigest: await sha256Text(stableStringify(payload)) };
+      }
+
+      async function openSource(loader, sourceName) {
+        const loadId = ++state.loadId;
+        clearProjection();
+        $('source-name').textContent = sourceName;
+        setAppState('loading', 'Cargando y validando esquema, proyección y hashes locales.');
+        try {
+          const files = await loader();
+          if (loadId !== state.loadId) return;
+          const bundle = await validateBundle(files);
+          const index = await buildIndex(bundle.projection);
+          if (loadId !== state.loadId) return;
+          state.manifest = bundle.manifest;
+          state.projection = bundle.projection;
+          state.responses = bundle.responses;
+          state.rows = index.rows;
+          state.byChat = index.byChat;
+          state.indexDigest = index.indexDigest;
+          clearOutput();
+          renderProjection(sourceName);
+        } catch (error) {
+          if (loadId === state.loadId) handleSourceError(error);
+        }
+      }
+
+      async function readFile(file, maximumBytes = MAX_ENTRY_BYTES) {
+        if (file.size > maximumBytes) fail('damaged', 'Entrada dañada: supera el tamaño máximo permitido.');
+        return new Uint8Array(await file.arrayBuffer());
+      }
+
+      async function readFolder(fileList) {
+        const selected = Array.from(fileList);
+        if (!selected.length || selected.length > MAX_ENTRIES) fail('damaged', 'Carpeta dañada: vacía o con demasiadas entradas.');
+        const rawPaths = selected.map((file) => file.webkitRelativePath || file.name);
+        const firstParts = rawPaths.map((path) => path.split('/'));
+        const sharedRoot = firstParts.every((parts) => parts.length > 1 && parts[0] === firstParts[0][0]) ? firstParts[0][0] : '';
+        const files = new Map();
+        let total = 0;
+        for (let index = 0; index < selected.length; index += 1) {
+          const safeFullPath = normalizeEntryName(rawPaths[index]);
+          const safeRoot = sharedRoot.normalize('NFC');
+          const name = sharedRoot ? safeFullPath.slice(safeRoot.length + 1) : safeFullPath;
+          const safeName = normalizeEntryName(name);
+          if (files.has(safeName)) fail('damaged', 'Carpeta dañada: entradas duplicadas.');
+          const bytes = await readFile(selected[index]);
+          total += bytes.length;
+          if (total > MAX_TOTAL_BYTES) fail('damaged', 'Carpeta dañada: supera el total descomprimido permitido.');
+          files.set(safeName, bytes);
+        }
+        assertExactFiles(files);
+        return files;
+      }
+
+      function u16(view, offset) {
+        return view.getUint16(offset, true);
+      }
+
+      function u32(view, offset) {
+        return view.getUint32(offset, true);
+      }
+
+      const CRC_TABLE = (() => {
+        const table = new Uint32Array(256);
+        for (let index = 0; index < 256; index += 1) {
+          let value = index;
+          for (let bit = 0; bit < 8; bit += 1) value = value & 1 ? 0xedb88320 ^ (value >>> 1) : value >>> 1;
+          table[index] = value >>> 0;
+        }
+        return table;
+      })();
+
+      function crc32(bytes) {
+        let crc = 0xffffffff;
+        for (const byte of bytes) crc = CRC_TABLE[(crc ^ byte) & 0xff] ^ (crc >>> 8);
+        return (crc ^ 0xffffffff) >>> 0;
+      }
+
+      async function inflateRaw(compressed, expectedSize) {
+        if (typeof DecompressionStream !== 'function') fail('error', 'Este navegador no admite DecompressionStream; usa un ZIP almacenado o un navegador compatible.');
+        let stream;
+        try {
+          stream = new Blob([compressed]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+        } catch {
+          fail('error', 'Este navegador no admite deflate-raw; usa un ZIP almacenado o un navegador compatible.');
+        }
+        const reader = stream.getReader();
+        const chunks = [];
+        let total = 0;
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            total += value.length;
+            if (total > expectedSize || total > MAX_ENTRY_BYTES) fail('damaged', 'Entrada ZIP dañada: tamaño descomprimido divergente.');
+            chunks.push(value);
+          }
+        } catch (error) {
+          if (error instanceof ViewerError) throw error;
+          fail('damaged', 'Entrada ZIP dañada: deflate no válido.');
+        }
+        if (total !== expectedSize) fail('damaged', 'Entrada ZIP dañada: tamaño descomprimido divergente.');
+        const result = new Uint8Array(total);
+        let offset = 0;
+        for (const chunk of chunks) {
+          result.set(chunk, offset);
+          offset += chunk.length;
+        }
+        return result;
+      }
+
+      function findEndOfCentralDirectory(bytes, view) {
+        const minimum = Math.max(0, bytes.length - 22 - 65535);
+        for (let offset = bytes.length - 22; offset >= minimum; offset -= 1) {
+          if (u32(view, offset) === 0x06054b50 && offset + 22 + u16(view, offset + 20) === bytes.length) return offset;
+        }
+        fail('damaged', 'ZIP dañado: no se encontró un directorio final completo.');
+      }
+
+      async function readZip(file) {
+        if (file.size > MAX_ZIP_BYTES || file.size < 22) fail('damaged', 'ZIP dañado: tamaño fuera de los límites.');
+        const bytes = await readFile(file, MAX_ZIP_BYTES);
+        const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+        const eocd = findEndOfCentralDirectory(bytes, view);
+        if (u16(view, eocd + 4) !== 0 || u16(view, eocd + 6) !== 0) fail('damaged', 'ZIP dañado: múltiples discos no admitidos.');
+        const entries = u16(view, eocd + 10);
+        if (entries !== u16(view, eocd + 8) || entries > MAX_ENTRIES || entries === 0xffff) fail('damaged', 'ZIP dañado: número de entradas no válido.');
+        const centralSize = u32(view, eocd + 12);
+        const centralOffset = u32(view, eocd + 16);
+        if (centralSize === 0xffffffff || centralOffset === 0xffffffff || centralOffset + centralSize !== eocd) fail('damaged', 'ZIP dañado: directorio central no válido.');
+        const descriptors = [];
+        const names = new Set();
+        let cursor = centralOffset;
+        let total = 0;
+        for (let index = 0; index < entries; index += 1) {
+          if (cursor + 46 > eocd || u32(view, cursor) !== 0x02014b50) fail('damaged', 'ZIP dañado: entrada central no válida.');
+          const flags = u16(view, cursor + 8);
+          const method = u16(view, cursor + 10);
+          const crc = u32(view, cursor + 16);
+          const compressedSize = u32(view, cursor + 20);
+          const uncompressedSize = u32(view, cursor + 24);
+          const nameLength = u16(view, cursor + 28);
+          const extraLength = u16(view, cursor + 30);
+          const commentLength = u16(view, cursor + 32);
+          const diskStart = u16(view, cursor + 34);
+          const localOffset = u32(view, cursor + 42);
+          const next = cursor + 46 + nameLength + extraLength + commentLength;
+          if (next > eocd || diskStart !== 0 || (flags & ~0x080e) !== 0 || ![0, 8].includes(method)) fail('damaged', 'ZIP dañado: cifrado, flags, disco o compresión no admitidos.');
+          if ([compressedSize, uncompressedSize, localOffset].includes(0xffffffff) || uncompressedSize > MAX_ENTRY_BYTES) fail('damaged', 'ZIP dañado: entrada ZIP64 o tamaño no admitido.');
+          let name;
+          try {
+            name = normalizeEntryName(decoder.decode(bytes.subarray(cursor + 46, cursor + 46 + nameLength)));
+          } catch (error) {
+            if (error instanceof ViewerError) throw error;
+            fail('damaged', 'ZIP dañado: nombre de entrada no válido.');
+          }
+          if (names.has(name)) fail('damaged', 'ZIP dañado: entradas duplicadas.');
+          names.add(name);
+          total += uncompressedSize;
+          if (total > MAX_TOTAL_BYTES) fail('damaged', 'ZIP dañado: total descomprimido fuera de límite.');
+          descriptors.push({ name, flags, method, crc, compressedSize, uncompressedSize, localOffset });
+          cursor = next;
+        }
+        if (cursor !== eocd) fail('damaged', 'ZIP dañado: directorio central inconsistente.');
+        const files = new Map();
+        for (const descriptor of descriptors) {
+          const offset = descriptor.localOffset;
+          if (offset + 30 > centralOffset || u32(view, offset) !== 0x04034b50) fail('damaged', 'ZIP dañado: cabecera local no válida.');
+          const nameLength = u16(view, offset + 26);
+          const extraLength = u16(view, offset + 28);
+          const start = offset + 30 + nameLength + extraLength;
+          if (u16(view, offset + 6) !== descriptor.flags || u16(view, offset + 8) !== descriptor.method || start + descriptor.compressedSize > centralOffset) fail('damaged', 'ZIP dañado: cabecera local divergente.');
+          let localName;
+          try {
+            localName = normalizeEntryName(decoder.decode(bytes.subarray(offset + 30, offset + 30 + nameLength)));
+          } catch (error) {
+            if (error instanceof ViewerError) throw error;
+            fail('damaged', 'ZIP dañado: nombre local no válido.');
+          }
+          if (localName !== descriptor.name) fail('damaged', 'ZIP dañado: nombres local y central divergentes.');
+          const compressed = bytes.subarray(start, start + descriptor.compressedSize);
+          const content = descriptor.method === 0 ? compressed.slice() : await inflateRaw(compressed, descriptor.uncompressedSize);
+          if (descriptor.method === 0 && content.length !== descriptor.uncompressedSize) fail('damaged', 'ZIP dañado: tamaño de entrada divergente.');
+          if (crc32(content) !== descriptor.crc) fail('damaged', 'ZIP dañado: CRC divergente.');
+          files.set(descriptor.name, content);
+        }
+        assertExactFiles(files);
+        return files;
+      }
+
+      function normalizedTokens(text) {
+        const normalized = text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+        return normalized.match(/[\p{L}\p{N}_]+/gu) || [];
+      }
+
+      function queryTokens(query) {
+        return (query.match(/[\p{L}\p{N}_]+/gu) || []).map((token) => normalizedTokens(token).join(''));
+      }
+
+      function matches(row, phrase) {
+        const tokens = queryTokens(phrase);
+        if (!tokens.length) return false;
+        const rowTokens = normalizedTokens(row.text);
+        const trimmed = phrase.trim();
+        if (trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"')) {
+          if (tokens.length > rowTokens.length) return false;
+          for (let start = 0; start <= rowTokens.length - tokens.length; start += 1) {
+            if (tokens.every((token, index) => rowTokens[start + index] === token)) return true;
+          }
+          return false;
+        }
+        return tokens.every((token) => rowTokens.some((candidate) => candidate.startsWith(token)));
+      }
+
+      function hitFromRow(row, context, allowedBranches, nested = false) {
+        const chatRows = (state.byChat.get(row.chat_uuid) || []).filter((item) => allowedBranches.has(item.branch));
+        const position = chatRows.findIndex((item) => item.message_uuid === row.message_uuid);
+        const base = {
+          messageUuid: row.message_uuid,
+          chatUuid: row.chat_uuid,
+          chatAlias: row.chat_alias,
+          turno: row.turno,
+          fecha: row.fecha,
+          rol: row.rol,
+          branch: row.branch,
+          text: row.text,
+        };
+        if (nested) return base;
+        const before = position < 0 || !context ? [] : chatRows.slice(Math.max(0, position - context), position).map((item) => hitFromRow(item, 0, allowedBranches, true));
+        const after = position < 0 || !context ? [] : chatRows.slice(position + 1, position + 1 + context).map((item) => hitFromRow(item, 0, allowedBranches, true));
+        return { ...base, before, after };
+      }
+
+      function presentationPrefix(chatUuid) {
+        const known = Object.keys(state.projection.chatAliases);
+        for (let length = 8; length < chatUuid.length; length += 1) {
+          const prefix = chatUuid.slice(0, length);
+          if (known.filter((other) => other.slice(0, length) === prefix).length === 1) return prefix;
+        }
+        return chatUuid;
+      }
+
+      function citationForHit(hit) {
+        return {
+          chatUuid: hit.chatUuid,
+          messageUuid: hit.messageUuid,
+          turno: hit.turno,
+          citation: presentationPrefix(hit.chatUuid) + '#' + hit.turno,
+        };
+      }
+
+      function snippet(text) {
+        const characters = Array.from(text);
+        return characters.length <= 160 ? text : characters.slice(0, 159).join('') + '…';
+      }
+
+      async function requestId(context, operation, request) {
+        assertOperationCurrent(context);
+        const value = {
+          projectionId: state.projection.projectionId,
+          sourceGenerationId: state.projection.sourceGenerationId,
+          operation,
+          request,
+        };
+        const hash = await awaitOperation(context, sha256Text(stableStringify(value)));
+        return 'req_' + hash.slice(0, 24);
+      }
+
+      async function responseBase(context, operation, request, matched, returned) {
+        assertOperationCurrent(context);
+        const projection = state.projection;
+        const id = await awaitOperation(context, requestId(context, operation, request));
+        return {
+          schemaVersion: RESPONSE_SCHEMA,
+          requestId: id,
+          projectionId: projection.projectionId,
+          sourceGenerationId: projection.sourceGenerationId,
+          scope: projection.scope,
+          empresa: projection.empresa,
+          audience: projection.audience,
+          createdAt: projection.createdAt,
+          sourceManifestHash: projection.sourceManifestHash,
+          contentHash: projection.contentHash,
+          classification: projection.classification,
+          operation,
+          request: { ...request },
+          coverage: { status: projection.coverage.status, matched, returned },
+          limitations: [...projection.limitations],
+        };
+      }
+
+      async function cursorFor(context, operation, request, offset) {
+        assertOperationCurrent(context);
+        const value = {
+          projectionId: state.projection.projectionId,
+          sourceGenerationId: state.projection.sourceGenerationId,
+          operation,
+          request,
+          nextOffset: offset,
+        };
+        const hash = await awaitOperation(context, sha256Text(stableStringify(value)));
+        return 'cur_' + hash.slice(0, 32);
+      }
+
+      function validateSearchRequest(request) {
+        if (typeof request.phrase !== 'string') fail('error', 'La consulta debe ser texto.');
+        if (request.date !== null && !/^\d{4}-\d{2}-\d{2}$/.test(request.date)) fail('error', 'El filtro de fecha no es válido.');
+        if (!Number.isInteger(request.context) || request.context < 0 || request.context > 5) fail('error', 'El contexto debe estar entre 0 y 5.');
+        if (!Number.isInteger(request.limit) || request.limit < 1 || request.limit > 2000 || !Number.isInteger(request.offset) || request.offset < 0) fail('error', 'La paginación no es válida.');
+        if (request.branch !== null && !['activa', 'descartada', 'incierta'].includes(request.branch)) fail('error', 'La rama no es válida.');
+      }
+
+      function filteredRows(request) {
+        const allowedBranches = request.includeDiscarded === true ? new Set(['activa', 'descartada', 'incierta']) : new Set(['activa']);
+        const trimmed = request.phrase?.trim() || '';
+        const tokens = queryTokens(request.phrase || '');
+        if (trimmed && !tokens.length) return { rows: [], allowedBranches };
+        let rows = state.rows.filter((row) => allowedBranches.has(row.branch));
+        if (request.branch) rows = rows.filter((row) => row.branch === request.branch);
+        if (request.date) rows = rows.filter((row) => row.fecha.slice(0, 10) === request.date);
+        if (request.chat) rows = rows.filter((row) => row.chat_uuid === request.chat || row.chat_alias === request.chat);
+        if (trimmed) rows = rows.filter((row) => matches(row, request.phrase));
+        rows = rows.slice().sort((left, right) => left.chat_uuid.localeCompare(right.chat_uuid) || left.turno - right.turno || left.message_uuid.localeCompare(right.message_uuid));
+        return { rows, allowedBranches };
+      }
+
+      async function executeSearch(context, request) {
+        assertOperationCurrent(context);
+        validateSearchRequest(request);
+        const { rows, allowedBranches } = filteredRows(request);
+        const turns = rows.slice(request.offset, request.offset + request.limit).map((row) => hitFromRow(row, request.context, allowedBranches));
+        const response = await awaitOperation(context, responseBase(context, 'buscar', request, rows.length, turns.length));
+        const nextOffset = request.offset + request.limit;
+        const nextCursor = nextOffset < rows.length ? await awaitOperation(context, cursorFor(context, 'buscar', request, nextOffset)) : null;
+        assertOperationCurrent(context);
+        response.page = {
+          limit: request.limit,
+          offset: request.offset,
+          total: rows.length,
+          nextCursor,
+        };
+        response.results = {
+          query: request.phrase,
+          engine: 'fts5',
+          indexDigest: state.indexDigest,
+          turns,
+        };
+        response.citations = turns.map(citationForHit);
+        response.snippets = turns.map((turn) => ({ chatUuid: turn.chatUuid, messageUuid: turn.messageUuid, text: snippet(turn.text) }));
+        return response;
+      }
+
+      function verifyRecord(record) {
+        const candidates = state.projection.evidence.filter((item) => item.chatUuid === record.chatUuid && item.messageUuid === record.messageUuid);
+        if (!candidates.length) fail('error', 'La cita ya no se puede resolver en esta generación.');
+        const exact = candidates.filter((item) => item.branch === record.branch && item.fecha === record.fecha && item.state === record.state && item.object === record.object && item.scope === record.scope && stableStringify(item.value) === stableStringify(record.value));
+        if (!exact.length) fail('error', 'La evidencia cambió y la cita requiere revisión.');
+      }
+
+      async function executeEvidence(context, request) {
+        assertOperationCurrent(context);
+        const searchLike = {
+          phrase: '',
+          date: null,
+          chat: request.chatUuid,
+          branch: null,
+          includeDiscarded: request.includeDiscarded === true,
+          context: request.context,
+          limit: 2000,
+          offset: 0,
+        };
+        const { rows, allowedBranches } = filteredRows(searchLike);
+        const row = rows.find((item) => item.message_uuid === request.messageUuid);
+        if (!row) fail('error', 'La evidencia no existe en esta generación o su rama no fue autorizada.');
+        const hit = hitFromRow(row, request.context, allowedBranches);
+        const records = state.projection.evidence.filter((record) => record.chatUuid === request.chatUuid && record.messageUuid === request.messageUuid).map((record) => ({ ...record }));
+        for (const record of records) verifyRecord(record);
+        const response = await awaitOperation(context, responseBase(context, 'leer_evidencia', request, 1, 1));
+        response.page = { limit: 1, offset: 0, total: 1, nextCursor: null };
+        response.evidence = { hit, records, verified: true };
+        response.citations = [citationForHit(hit)];
+        response.snippets = [{ chatUuid: hit.chatUuid, messageUuid: hit.messageUuid, text: snippet(hit.text) }];
+        return response;
+      }
+
+      function packageText(sections) {
+        const lines = [];
+        for (const section of PACKAGE_SECTIONS) {
+          lines.push('## ' + section);
+          const entries = sections[section];
+          if (entries.length) entries.forEach((entry) => lines.push('- ' + entry));
+          else lines.push('(sin elementos)');
+        }
+        return lines.join('\n') + '\n';
+      }
+
+      function wordCount(text) {
+        const trimmed = text.trim();
+        return trimmed ? trimmed.split(/\s+/u).length : 0;
+      }
+
+      async function executeContinuation(context, request) {
+        assertOperationCurrent(context);
+        const claims = state.projection.evidence.filter((record) => record.chatUuid === request.chatUuid && (request.includeDiscarded === true || record.branch === 'activa')).map((record) => ({ ...record }));
+        const sections = Object.fromEntries(PACKAGE_SECTIONS.map((section) => [section, []]));
+        const citations = [];
+        const internalCitations = [];
+        for (const claim of claims) {
+          verifyRecord(claim);
+          const presentation = presentationPrefix(claim.chatUuid) + '#' + claim.turno;
+          sections[claim.section].push(claim.text + ' [' + presentation + ']');
+          citations.push(presentation);
+          internalCitations.push(claim.chatUuid + '#' + claim.messageUuid);
+        }
+        const alias = state.projection.chatAliases[request.chatUuid] || request.chatUuid.slice(0, 8);
+        const pointer = [alias, 'UUID completo: ' + request.chatUuid];
+        if (citations.length) pointer.push('citas: ' + citations.join(', '));
+        sections['Dónde seguir leyendo'].push('Sigue en ' + pointer.join('; ') + '.');
+        const text = packageText(sections);
+        const words = wordCount(text);
+        if (words > 1500) fail('error', 'La continuidad supera el máximo de 1500 palabras.');
+        const response = await awaitOperation(context, responseBase(context, 'preparar_continuidad', request, claims.length, claims.length));
+        response.page = { limit: claims.length, offset: 0, total: claims.length, nextCursor: null };
+        response.continuation = {
+          chatUuid: request.chatUuid,
+          text,
+          wordCount: words,
+          sections,
+          citations,
+          internalCitations,
+          verified: true,
+          classification: 'normal',
+          audience: 'local-only',
+          label: 'normal',
+        };
+        response.citations = claims.map((claim, index) => ({
+          chatUuid: claim.chatUuid,
+          messageUuid: claim.messageUuid,
+          turno: claim.turno,
+          citation: citations[index],
+        }));
+        response.snippets = [];
+        return response;
+      }
+
+      function presentResponse(context, response) {
+        assertOperationCurrent(context);
+        state.currentResponse = response;
+        $('canonical-json').textContent = JSON.stringify(response, null, 2);
+        const expected = state.responses.responses.find((candidate) => candidate.operation === response.operation && stableStringify(candidate.request) === stableStringify(response.request));
+        if (!expected) {
+          $('comparison').dataset.status = 'missing';
+          $('comparison').textContent = 'SIN_REFERENCIA: no existe una respuesta precomputada para esta consulta exacta. No se afirma paridad.';
+          return;
+        }
+        if (stableStringify(expected) === stableStringify(response)) {
+          $('comparison').dataset.status = 'match';
+          $('comparison').textContent = 'COINCIDE con la respuesta canónica precomputada. La comparación con la puerta gateway no fue ejecutada.';
+        } else {
+          $('comparison').dataset.status = 'mismatch';
+          $('comparison').textContent = 'DIFIERE de la respuesta precomputada. Revisa la generación antes de usar el resultado.';
+          setAppState('error', 'La respuesta calculada difiere de la referencia precomputada para esta consulta.');
+        }
+      }
+
+      function renderSearch(context, response) {
+        assertOperationCurrent(context);
+        const turns = response.results.turns;
+        const container = $('results');
+        container.replaceChildren();
+        for (const turn of turns) {
+          const article = makeElement('article', undefined, 'result');
+          article.dataset.messageUuid = turn.messageUuid;
+          const heading = makeElement('h3', (turn.chatAlias || turn.chatUuid) + ', turno ' + turn.turno);
+          const citation = response.citations.find((item) => item.messageUuid === turn.messageUuid);
+          const citationText = citation.citation + ' · ' + turn.fecha + ' · ' + turn.branch;
+          const citationNode = makeElement('p', citationText, 'citation');
+          const snippetText = response.snippets.find((item) => item.messageUuid === turn.messageUuid).text;
+          const snippetNode = makeElement('p', snippetText, 'snippet');
+          const button = makeElement('button', 'Leer evidencia', 'evidence-button');
+          button.type = 'button';
+          button.addEventListener('click', () => openEvidence(turn));
+          article.append(heading, citationNode, snippetNode, button);
+          container.append(article);
+        }
+        const total = response.page.total;
+        const pages = total ? Math.ceil(total / response.page.limit) : 0;
+        const current = total ? Math.floor(response.page.offset / response.page.limit) + 1 : 0;
+        $('page-label').textContent = 'Página ' + current + ' de ' + pages;
+        $('previous-page').disabled = response.page.offset === 0;
+        $('next-page').disabled = response.page.nextCursor === null;
+        $('result-summary').textContent = total + ' coincidencias; ' + turns.length + ' en esta página';
+        $('empty-results').hidden = total !== 0;
+        if (!total) setAppState('empty', 'No hay coincidencias con estos filtros. La proyección validada sigue abierta.');
+        else if ($('comparison').dataset.status !== 'mismatch') showReadyState();
+      }
+
+      async function runSearch(request) {
+        const context = captureOperation();
+        if (!context) return;
+        try {
+          const response = await awaitOperation(context, executeSearch(context, request));
+          assertOperationCurrent(context);
+          state.currentRequest = request;
+          presentResponse(context, response);
+          renderSearch(context, response);
+        } catch (error) {
+          if (error instanceof StaleOperation) return;
+          if (error instanceof ViewerError) setAppState(error.kind, error.detail);
+          else setAppState('error', 'No se pudo ejecutar la consulta local.');
+        }
+      }
+
+      function renderContext(container, title, turns) {
+        if (!turns.length) return;
+        container.append(makeElement('h3', title));
+        for (const turn of turns) {
+          const block = makeElement('div', undefined, 'context-turn');
+          block.append(makeElement('p', turn.chatAlias + ', turno ' + turn.turno + ' · ' + turn.fecha));
+          block.append(makeElement('p', turn.text));
+          container.append(block);
+        }
+      }
+
+      function renderEvidence(context, response) {
+        assertOperationCurrent(context);
+        const hit = response.evidence.hit;
+        $('evidence-citation').textContent = response.citations[0].citation + ' · ' + hit.fecha + ' · ' + hit.branch;
+        $('evidence-text').textContent = hit.text;
+        const contextContainer = $('evidence-context');
+        contextContainer.replaceChildren();
+        renderContext(contextContainer, 'Turno anterior y posterior', [...hit.before, ...hit.after]);
+        const records = $('evidence-records');
+        records.replaceChildren();
+        if (!response.evidence.records.length) records.append(makeElement('p', 'No hay metadatos de decisión para este turno. El texto y su contexto siguen disponibles.'));
+        for (const record of response.evidence.records) {
+          const block = makeElement('div', undefined, 'evidence-record');
+          block.append(makeElement('h3', record.section));
+          block.append(makeElement('p', record.text));
+          const list = document.createElement('dl');
+          for (const key of ['state', 'object', 'value', 'scope']) {
+            list.append(makeElement('dt', key));
+            list.append(makeElement('dd', typeof record[key] === 'string' ? record[key] : JSON.stringify(record[key])));
+          }
+          block.append(list);
+          records.append(block);
+        }
+      }
+
+      async function openEvidence(turn) {
+        const context = captureOperation();
+        if (!context) return;
+        try {
+          const request = { chatUuid: turn.chatUuid, messageUuid: turn.messageUuid, context: Number($('context-size').value) };
+          if (state.currentRequest?.includeDiscarded === true) request.includeDiscarded = true;
+          const response = await awaitOperation(context, executeEvidence(context, request));
+          assertOperationCurrent(context);
+          state.currentEvidence = response;
+          presentResponse(context, response);
+          renderEvidence(context, response);
+          assertOperationCurrent(context);
+          $('continuation-button').disabled = false;
+          $('evidence-dialog').showModal();
+        } catch (error) {
+          if (error instanceof StaleOperation) return;
+          if (error instanceof ViewerError) setAppState(error.kind, error.detail);
+          else setAppState('error', 'No se pudo abrir la evidencia local.');
+        }
+      }
+
+      async function openContinuation() {
+        const context = captureOperation();
+        const evidence = state.currentEvidence;
+        if (!context || !evidence) return;
+        try {
+          if (evidence.projectionId !== context.projectionId
+            || evidence.sourceGenerationId !== context.sourceGenerationId
+            || evidence.contentHash !== context.contentHash) throw new StaleOperation();
+          const request = { chatUuid: evidence.request.chatUuid, anchorMessageUuid: evidence.request.messageUuid };
+          if (evidence.request.includeDiscarded === true) request.includeDiscarded = true;
+          const response = await awaitOperation(context, executeContinuation(context, request));
+          presentResponse(context, response);
+          assertOperationCurrent(context);
+          $('continuation-text').textContent = response.continuation.text;
+          $('continuation-dialog').showModal();
+        } catch (error) {
+          if (error instanceof StaleOperation) return;
+          if (error instanceof ViewerError) setAppState(error.kind, error.detail);
+          else setAppState('error', 'No se pudo preparar la continuidad local.');
+        }
+      }
+
+      $('folder-input').addEventListener('change', (event) => {
+        const files = Array.from(event.target.files || []);
+        const sourceName = files[0]?.webkitRelativePath?.split('/')[0] || 'Carpeta local';
+        openSource(() => readFolder(files), sourceName);
+      });
+
+      $('zip-input').addEventListener('change', (event) => {
+        const file = event.target.files?.[0];
+        if (!file) return;
+        openSource(() => readZip(file), file.name);
+      });
+
+      const dropZone = $('drop-zone');
+      dropZone.addEventListener('dragover', (event) => {
+        event.preventDefault();
+        dropZone.classList.add('active');
+      });
+      dropZone.addEventListener('dragleave', () => dropZone.classList.remove('active'));
+      dropZone.addEventListener('drop', (event) => {
+        event.preventDefault();
+        dropZone.classList.remove('active');
+        const file = event.dataTransfer?.files?.[0];
+        if (!file || !file.name.toLowerCase().endsWith('.zip')) {
+          clearProjection();
+          setAppState('damaged', 'Entrada dañada: suelta un archivo ZIP local.');
+          return;
+        }
+        openSource(() => readZip(file), file.name);
+      });
+
+      $('search-form').addEventListener('submit', (event) => {
+        event.preventDefault();
+        if (!state.projection) return;
+        const request = {
+          phrase: $('query').value,
+          date: $('date-filter').value || null,
+          chat: $('chat-filter').value || null,
+          branch: $('branch-filter').value || null,
+          includeDiscarded: $('include-discarded').checked,
+          context: Number($('context-size').value),
+          limit: 2,
+          offset: 0,
+        };
+        runSearch(request);
+      });
+
+      $('previous-page').addEventListener('click', () => {
+        if (!state.currentRequest || !state.currentResponse) return;
+        const request = { ...state.currentRequest, offset: Math.max(0, state.currentRequest.offset - state.currentRequest.limit) };
+        runSearch(request);
+      });
+
+      $('next-page').addEventListener('click', () => {
+        if (!state.currentRequest || !state.currentResponse?.page.nextCursor) return;
+        const request = { ...state.currentRequest, offset: state.currentRequest.offset + state.currentRequest.limit };
+        runSearch(request);
+      });
+
+      $('evidence-close').addEventListener('click', () => $('evidence-dialog').close());
+      $('continuation-close').addEventListener('click', () => $('continuation-dialog').close());
+      $('continuation-button').addEventListener('click', openContinuation);
+      for (const id of ['evidence-dialog', 'continuation-dialog']) {
+        $(id).addEventListener('close', () => { $(id).returnValue = ''; });
+      }
+    })();
+  </script>
+</body>
+</html>

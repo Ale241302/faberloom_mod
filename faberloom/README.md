@@ -1,5 +1,7 @@
 # FaberLoom para Claude Code
 
+English | [中文](README.zh.md)
+
 El mismo producto, del otro lado: un **mod** de Claude Code que reconoce la carpeta de un Space y reporta lo que FaberLoom proyectó ahí.
 
 ## Qué hace
@@ -29,12 +31,23 @@ Claude Code ya carga esos tres primeros por su cuenta: los agentes aparecen como
 | `/faberloom` | El informe del ámbito: título, fecha de proyección, agentes, skills, flujos, rutinas, memoria y contexto |
 | `/agentes` | Cada agente del Space con la ruta de su definición |
 | `/faberloom-skills` | Cada skill del Space con su `SKILL.md` |
+| `/memoria` | Abre el visor local de proyecciones autorizadas, sin cargar una fuente ni escribir en el producto |
 | `/workspaces` | El árbol de Spaces —cada uno con la carpeta y las conversaciones del Workspace que refleja— y, al final, los Workspaces que ningún Space refleja. Lee `storages/faberloom_spaces.json` y `storages/workspace.json` |
 | `/mesa` | La **cola real** de la Mesa, leída del storage del producto (`<DSH_HOME>/storages/faberloom_board.json`): ítems abiertos, severidad, estado, Space y vencimiento. Si el storage no existe, cae a la proyección |
 | `/mwt` | Inicia sesión en la consola y guarda un DeviceToken por empresa; `/mwt <clave>` elige la empresa activa |
 | `/faberloom-install` | Reinstala el catálogo en `~/.claude` |
 
 `/skills` ya existe en Claude Code, por eso la lista del Space es `/faberloom-skills`.
+
+## Visor local de memoria
+
+`/memoria` ejecuta `viewer/open.mjs`, que verifica el manifiesto y el SHA-256 antes de abrir `viewer/session-index-viewer.html` con el mecanismo local del sistema. El HTML es idéntico al recurso R4-W3 y no carga una proyección hasta que la persona elige una carpeta o ZIP local.
+
+El comando publicado solo autoriza la invocación fija sin argumentos. `--open-with` queda reservado para QA directo fuera de `/memoria`. El hijo recibe un entorno depurado que elimina las variables cuyos nombres contienen `KEY`, `SECRET`, `TOKEN` o `PASSWORD`, sin distinguir mayúsculas, y se crea con `shell: false`.
+
+El paquete candidato declara `modVersion` `0.2.4-r4w4.0` y `viewerSha256` `48e3b37570b68e69c1c4b0b9326d0b85edfd2cda7d6a2d0f151fb395a0b51121` en `viewer/manifest.json`. Esta versión candidata no cambia la versión `0.2.4` del plugin ni implica publicación.
+
+El comando no escribe en el núcleo, `CLAUDE.md`, storages ni archivos laterales, y no crea ni activa propuestas. Cualquier propuesta posterior por MCP queda fuera de este comando y exige su propio contrato.
 
 ## Servidores MCP
 
@@ -78,6 +91,7 @@ El endpoint de empresa publica herramientas de negocio y de la consola, no un pr
 
 - Claude Code **2.1.287 o posterior** (los mods llegaron ahí; la app de escritorio a partir de 2.1.286).
 - La carpeta abierta debe ser la de un Space o Workspace de FaberLoom. Fuera de una, `/faberloom` lo dice y no inventa.
+- `/memoria` requiere `node` en `PATH` y el mecanismo local de apertura del sistema. El QA mide Chromium mediante `--open-with`; los manejadores predeterminados de cada sistema quedan por medir.
 
 ## Instalar
 
@@ -107,12 +121,13 @@ Actualizar: `claude plugin update faberloom@faberloom`.
 
 ## Pruebas
 
-```bash
-cd faberloom
-claude plugin test
+```powershell
+claude plugin test claude-marketplace/faberloom
+node --test claude-marketplace/faberloom/tests/memoria.test.mjs
+corepack pnpm --dir apps/web exec playwright test --config=../../docs/scratch/faberloom-daily-work/memoria-unica/fixtures/claude-mod/playwright.config.mjs --reporter=line
 ```
 
-Las pruebas cubren el lector del manifiesto, el árbol de Workspaces, la cola de la Mesa y la línea de estado; no necesitan sesión ni red.
+Las pruebas cubren el lector del manifiesto, el árbol de Workspaces, la cola de la Mesa, la línea de estado, el comando y recurso de memoria, la apertura real en Chromium, buscar -> evidencia -> continuidad, estados, XSS, teclado y consola/red limpias. No necesitan sesión, credenciales ni red externa.
 
 ## Versión
 
