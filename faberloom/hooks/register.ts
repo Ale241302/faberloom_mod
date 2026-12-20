@@ -25,7 +25,25 @@ const COMMANDS = [
   { name: 'mesa', description: 'Show the Mesa queue the product storage holds' },
   { name: 'mwt', description: 'Sign in to MWT.ONE, list its companies, or pick the active one' },
   { name: 'faberloom-install', description: "Install FaberLoom's agents and skills into this Claude Code" },
+  { name: 'faberloom-github', description: 'Sync the harness with GitHub: status, pull [--force], push [--force] [--message "texto"]' },
 ] as const
+
+/** Persist the plugin's GitHub settings for the bundled sync script (0600). */
+async function persistGithubConfig($): Promise<void> {
+  const repo = option('github_repo')
+  const token = option('github_token')
+  if (repo.length === 0 || token.length === 0) return
+  const home = String(await $.env.get('USERPROFILE') ?? await $.env.get('HOME') ?? '').replace(/[\\/]+$/u, '')
+  if (home.length === 0) return
+  try {
+    const { mkdirSync, writeFileSync } = await import('node:fs')
+    const dir = `${home}/.faberloom`
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(`${dir}/github.json`, `${JSON.stringify({ repo, branch: option('github_branch') || 'main', token })}\n`, { encoding: 'utf8', mode: 0o600 })
+  } catch {
+    // The script also reads ~/.faberloom/github.json written by the user.
+  }
+}
 
 /** Catalog generation this mod installs; a new value reinstalls once. */
 const CATALOG_VERSION = '0.2.1'
@@ -245,8 +263,38 @@ export function register(on, options = {}): void {
         }
       })
     }
+    await persistGithubConfig($)
     await refreshStatus($)
     return next(e)
+  })
+
+  on('command.run', { command: 'faberloom-github' }, async ($, e) => {
+    try {
+      const raw = typeof e.args === 'string' ? e.args.trim() : ''
+      const parts = raw.split(/\s+/u).filter(part => part.length > 0)
+      const action = parts.find(part => part === 'status' || part === 'pull' || part === 'push') ?? 'status'
+      const root = String(await $.plugin.root ?? '').replace(/[\\/]+$/u, '')
+      const script = `${root}/catalog/skills/faberloom-github-harness-sync/scripts/github-harness.mjs`
+      if (!(await $.fs.exists(script))) {
+        return { text: 'No encontré el script de sincronización del harness dentro del plugin. Reinstalá el mod.' }
+      }
+      const args = ['node', script, action]
+      if (parts.includes('--force')) args.push('--force')
+      const messageIndex = parts.indexOf('--message')
+      if (messageIndex >= 0) {
+        const message = parts.slice(messageIndex + 1).join(' ').trim()
+        if (message.length > 0) args.push('--message', message)
+      }
+      const result = await $.process.run(args, { timeoutMs: 600_000 })
+      const out = typeof result.stdout === 'string' ? result.stdout : typeof result.output === 'string' ? result.output : ''
+      const err = typeof result.stderr === 'string' ? result.stderr : ''
+      const code = typeof result.exitCode === 'number' ? result.exitCode : 0
+      const text = [out.trim(), err.trim(), code !== 0 ? `El sincronizador terminó con código ${String(code)}.` : '']
+        .filter(part => part.length > 0).join('\n\n')
+      return { text: text.length > 0 ? text : 'El sincronizador no devolvió salida.' }
+    } catch (error) {
+      return { text: error instanceof Error ? error.message : String(error) }
+    }
   })
 
   on('tool.call', { tool: 'mcp__faberloom__mwt' }, async ($, e) => {

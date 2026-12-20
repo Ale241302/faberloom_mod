@@ -1,6 +1,6 @@
 {
   "name": "faberloom",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "description": "FaberLoom inside Claude Code: the Space projection, the Mesa queue, MWT.ONE per company, the catalog, and the public SICOP MCP server",
   "author": {
     "name": "Muito Work Limitada"
@@ -21,6 +21,22 @@
       "type": "string",
       "title": "Consola (opcional)",
       "description": "Base de la API de la consola. Por defecto https://consola.mwt.one/api"
+    },
+    "github_repo": {
+      "type": "string",
+      "title": "Repositorio GitHub del harness",
+      "description": "Repositorio privado propietario/repositorio para guardar y traer Spaces, agentes, skills, flujos, rutinas y archivos."
+    },
+    "github_branch": {
+      "type": "string",
+      "title": "Rama GitHub (opcional)",
+      "description": "Rama del harness. Por defecto main."
+    },
+    "github_token": {
+      "type": "string",
+      "title": "Token de GitHub",
+      "description": "PAT fine-grained con Contents: Read and write sobre el repositorio del harness. Se guarda cifrado y no se muestra en el chat.",
+      "sensitive": true
     }
   }
 }
