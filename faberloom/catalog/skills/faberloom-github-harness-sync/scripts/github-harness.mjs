@@ -20,6 +20,9 @@ import { basename, dirname, join, resolve, sep } from 'node:path'
 
 const API = (process.env.FABERLOOM_GITHUB_API || 'https://api.github.com').replace(/\/$/, '')
 const MAX_BLOB = 95 * 1024 * 1024
+// Files larger than this are stored as content-addressed chunks under
+// harness/.chunks/<sha256>/part-NNNNN with their layout in harness/.large.json.
+const CHUNK_BYTES = 48 * 1024 * 1024
 const internalDirs = new Set(['.git', 'node_modules', '.faberloom', '.claude', '.agents', '.kimi', '.kimi-code', '.gemini'])
 
 function die(message, code = 1) {
@@ -184,23 +187,66 @@ async function remoteMeta(config) {
 async function downloadBlob(config, sha) {
   const blob = await github(config.token, `/repos/${config.repo}/git/blobs/${sha}`)
   if (!blob || typeof blob.content !== 'string') die('GitHub devolvió un archivo sin contenido.')
-  if (typeof blob.size === 'number' && blob.size > MAX_BLOB) die('Un archivo del harness supera 95 MB.')
+  if (typeof blob.size === 'number' && blob.size > MAX_BLOB) die('Un archivo del harness supera el máximo de GitHub para un bloque sin dividir.')
   return blob.encoding === 'base64' ? new Uint8Array(Buffer.from(blob.content.replace(/\s/g, ''), 'base64')) : bytesOf(blob.content)
+}
+function joinBytes(parts) {
+  return new Uint8Array(Buffer.concat(parts.map(part => Buffer.from(part.buffer, part.byteOffset, part.byteLength))))
 }
 async function remoteDownload(config) {
   const meta = await remoteMeta(config)
   if (!meta.entries.size) return { ...meta, files: new Map() }
   const items = [...meta.entries.entries()]
-  const files = new Map()
+  const raw = new Map()
   let cursor = 0
   await Promise.all(Array.from({ length: Math.min(6, items.length) }, async () => {
     while (cursor < items.length) {
       const index = cursor; cursor += 1
       const [path, sha] = items[index]
-      files.set(path, await downloadBlob(config, sha))
+      raw.set(path, await downloadBlob(config, sha))
     }
   }))
+  const files = new Map()
+  let large = {}
+  if (raw.has('.large.json')) {
+    try { large = JSON.parse(textOf(raw.get('.large.json'))) } catch { die('El manifiesto .large.json no es JSON válido.') }
+    if (!large || typeof large !== 'object' || Array.isArray(large)) die('El manifiesto .large.json no es válido.')
+  }
+  for (const [rawLogical, entry] of Object.entries(large)) {
+    const logical = posix(rawLogical)
+    if (!safeRel(logical)) continue
+    const rawChunks = entry && Array.isArray(entry.chunks) ? entry.chunks : []
+    const chunks = rawChunks.map(chunk => posix(String(chunk)))
+    if (chunks.length === 0) die(`github-chunk-missing: falta una parte de ${logical}.`)
+    const parts = []
+    let total = 0
+    for (const chunkPath of chunks) {
+      if (!safeRel(chunkPath)) die(`github-chunk-missing: parte inválida en ${logical}.`)
+      const part = raw.get(chunkPath)
+      if (part === undefined) die(`github-chunk-missing: falta la parte ${chunkPath} de ${logical}.`)
+      parts.push(part); total += part.byteLength
+    }
+    if (total !== Number(entry.size ?? 0)) die(`github-chunk-size-mismatch: el tamaño de ${logical} no coincide.`)
+    const assembled = joinBytes(parts)
+    if (typeof entry.sha256 === 'string' && entry.sha256.length > 0 && sha256(assembled) !== entry.sha256) {
+      die(`github-chunk-hash-mismatch: el hash de ${logical} no coincide.`)
+    }
+    files.set(logical, assembled)
+  }
+  for (const [path, value] of raw) {
+    if (path === '.large.json' || path.startsWith('.chunks/')) continue
+    if (files.has(path)) continue
+    files.set(path, value)
+  }
   return { ...meta, files }
+}
+async function uploadBlob(config, bytes) {
+  if (bytes.byteLength > MAX_BLOB) die('Un bloque del harness supera el máximo de GitHub.')
+  const created = await github(config.token, `/repos/${config.repo}/git/blobs`, {
+    method: 'POST', body: JSON.stringify({ content: Buffer.from(bytes).toString('base64'), encoding: 'base64' }),
+  })
+  if (!created?.sha) die('GitHub no devolvió el identificador del archivo.')
+  return created.sha
 }
 async function remoteWrite(config, files, message, options = {}) {
   const current = await branchHead(config)
@@ -209,7 +255,8 @@ async function remoteWrite(config, files, message, options = {}) {
     if (options.expectedHead === null && current) die('La rama ya tiene commits; vuelve a comprobar el estado.')
   }
   const items = [...files.entries()].sort(([a], [b]) => a.localeCompare(b))
-  const entries = []; const treeMap = new Map()
+  const written = new Map()
+  const large = {}
   let cursor = 0
   await Promise.all(Array.from({ length: Math.min(4, Math.max(1, items.length)) }, async () => {
     while (cursor < items.length) {
@@ -217,18 +264,36 @@ async function remoteWrite(config, files, message, options = {}) {
       const [rawPath, bytes] = items[index]
       const path = posix(rawPath)
       if (!safeRel(path)) continue
-      if (bytes.byteLength > MAX_BLOB) die(`El archivo ${path} supera 95 MB.`)
-      const created = await github(config.token, `/repos/${config.repo}/git/blobs`, {
-        method: 'POST', body: JSON.stringify({ content: Buffer.from(bytes).toString('base64'), encoding: 'base64' }),
-      })
-      if (!created?.sha) die('GitHub no devolvió el identificador del archivo.')
-      entries.push({ path, mode: '100644', type: 'blob', sha: created.sha })
-      treeMap.set(path, created.sha)
+      if (path === '.large.json' || path.startsWith('.chunks/')) continue
+      const size = bytes.byteLength
+      if (size > CHUNK_BYTES) {
+        const digest = sha256(bytes)
+        const chunks = []
+        let part = 0
+        for (let offset = 0; offset < size; offset += CHUNK_BYTES) {
+          const slice = bytes.subarray(offset, Math.min(size, offset + CHUNK_BYTES))
+          const chunkPath = `.chunks/${digest}/part-${String(part).padStart(5, '0')}`
+          if (!written.has(chunkPath)) written.set(chunkPath, await uploadBlob(config, slice))
+          chunks.push(chunkPath)
+          part += 1
+        }
+        large[path] = { size, sha256: digest, chunks }
+      } else {
+        written.set(path, await uploadBlob(config, bytes))
+      }
     }
   }))
-  entries.sort((a, b) => a.path.localeCompare(b.path))
+  const largeKeys = Object.keys(large).sort()
+  if (largeKeys.length > 0) {
+    const sorted = {}
+    for (const key of largeKeys) sorted[key] = large[key]
+    written.set('.large.json', await uploadBlob(config, bytesOf(JSON.stringify(sorted, null, 2) + '\n')))
+  }
+  const entries = [...written.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([path, sha]) => ({ path, mode: '100644', type: 'blob', sha }))
   const subtree = await github(config.token, `/repos/${config.repo}/git/trees`, {
-    method: 'POST', body: JSON.stringify({ tree: entries.length ? entries : [] }),
+    method: 'POST', body: JSON.stringify({ tree: entries }),
   })
   if (!subtree?.sha) die('GitHub no devolvió el árbol del harness.')
   const rootBody = { tree: [{ path: 'harness', mode: '040000', type: 'tree', sha: subtree.sha }] }
@@ -247,7 +312,7 @@ async function remoteWrite(config, files, message, options = {}) {
       method: 'PATCH', body: JSON.stringify({ sha: commit.sha, force: options.force === true }),
     })
   }
-  return { commit: commit.sha, treeDigest: treeDigest(treeMap) }
+  return { commit: commit.sha, treeDigest: treeDigest(written) }
 }
 
 // ---- Bundle parsing / building (same harness layout as the product) ----
@@ -308,7 +373,152 @@ function renderAgentMd(agent) {
   return lines.join('\n')
 }
 function parseJson(bytes) { try { return JSON.parse(textOf(bytes)) } catch { return undefined } }
+function parseReferences(value) {
+  const record = value && typeof value === 'object' && !Array.isArray(value) ? value : {}
+  const pick = (map) => {
+    const out = {}
+    if (map && typeof map === 'object' && !Array.isArray(map)) {
+      for (const [key, label] of Object.entries(map)) {
+        if (String(key).trim() && typeof label === 'string' && label.trim()) out[key] = label.trim()
+      }
+    }
+    return out
+  }
+  return { agents: pick(record.agents), spaces: pick(record.spaces), routines: pick(record.routines), workflows: pick(record.workflows) }
+}
 function stripBlock(s) { return String(s || '').replace(/<!--\s*faberloom:begin[\s\S]*?<!--\s*faberloom:end\s*-->/g, '').replace(/<!--\s*faberloom-harness:begin[\s\S]*?<!--\s*faberloom-harness:end\s*-->/g, '').trim() }
+
+const KNOWLEDGE_HUB_AREAS = {
+  '0_grupo': { slug: 'grupo', title: 'Grupo' },
+  '0_shared': { slug: 'shared', title: 'Shared' },
+  '1_ranawalk': { slug: 'ranawalk', title: 'Rana Walk' },
+  '2_b2b': { slug: 'b2b', title: 'B2B' },
+  '3_faberloom': { slug: 'faberloom', title: 'FaberLoom' },
+  '4_gobernanza': { slug: 'gobernanza', title: 'Gobernanza' },
+  '5_kbinfra': { slug: 'kbinfra', title: 'KB Infra' },
+  '6_mwtone': { slug: 'mwtone', title: 'MWT.ONE' },
+  '_archive': { slug: 'archivo', title: 'Archivo' },
+}
+function isKnowledgeHub(paths) {
+  if (paths.includes('kb/IDX_ROOT.md')) return true
+  if (!paths.includes('CLAUDE.md')) return false
+  return paths.some(p => /^kb\/[^/]+\/IDX_[^/]*\.md$/.test(p))
+}
+function hubSectionLabel(name) {
+  const cleaned = String(name || '').replace(/^[0-9_]+/, '').replace(/_+$/, '').replace(/_/g, ' ').trim()
+  return cleaned || String(name || '').trim()
+}
+function capitalizeWords(value) {
+  return String(value || '').split(' ').map(w => w ? w[0].toUpperCase() + w.slice(1) : w).join(' ')
+}
+function firstMarkdownHeading(source) {
+  const text = String(source || '').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n')
+  for (const line of text.split('\n')) {
+    const match = /^#[ \t]+(.+?)[ \t]*$/.exec(line)
+    if (match) return match[1].trim()
+  }
+  return ''
+}
+function emptyReferences() { return { agents: {}, spaces: {}, routines: {}, workflows: {} } }
+function knowledgeHubSpace(fields) {
+  return {
+    slug: fields.slug, title: fields.title, parent: fields.parent, context: fields.context,
+    prompt: fields.prompt || '', inheritContext: true, agentName: null,
+    agents: [], skills: [], workflows: [], routines: [], commands: {},
+    files: fields.files, references: emptyReferences(),
+  }
+}
+// Knowledge hub layout: root Space takes CLAUDE.md and every file outside kb/,
+// each kb/<area>/ is a child Space and each immediate subfolder inside an area
+// is a sub-Space. Files stay documents; no agents, skills, workflows or routines
+// are inferred from knowledge folders.
+function parseKnowledgeHub(paths, files, fallbackTitle) {
+  const spaces = []
+  const used = []
+  const unique = (base) => {
+    let name = base
+    for (let n = 2; used.includes(name); n += 1) name = `${base}-${n}`
+    used.push(name)
+    return name
+  }
+  const rootSlug = unique(slug(fallbackTitle, 'space'))
+  const readme = files.get('README.md')
+  const heading = readme ? firstMarkdownHeading(textOf(readme)) : ''
+  const claude = files.get('CLAUDE.md')
+  const rootPrompt = claude ? stripBlock(textOf(claude)) : ''
+  const rootFiles = {}
+  const areas = new Map()
+  for (const p of paths) {
+    if (p.startsWith('kb/')) {
+      const rest = p.slice(3)
+      const slash = rest.indexOf('/')
+      if (slash < 0) {
+        if (rest.length > 0 && files.get(p) !== undefined) rootFiles[p] = files.get(p)
+        continue
+      }
+      const area = rest.slice(0, slash)
+      const child = rest.slice(slash + 1)
+      if (!area || !child) continue
+      const list = areas.get(area) || []
+      list.push(child)
+      areas.set(area, list)
+      continue
+    }
+    const slash = p.indexOf('/')
+    if (slash < 0) {
+      if (p === 'CLAUDE.md' || p === 'AGENTS.md' || p === 'GEMINI.md' || p.startsWith('.git')) continue
+      if (files.get(p) !== undefined) rootFiles[p] = files.get(p)
+      continue
+    }
+    const top = p.slice(0, slash)
+    if (top === '.git' || top === '.claude' || top === '.obsidian' || top === 'node_modules') continue
+    if (files.get(p) !== undefined) rootFiles[p] = files.get(p)
+  }
+  spaces.push(knowledgeHubSpace({
+    slug: rootSlug, title: heading || fallbackTitle, parent: null,
+    context: { layout: 'knowledge-hub', repo: fallbackTitle }, prompt: rootPrompt, files: rootFiles,
+  }))
+  for (const rawArea of [...areas.keys()].sort()) {
+    const mappedArea = KNOWLEDGE_HUB_AREAS[rawArea]
+    const areaLabel = hubSectionLabel(rawArea)
+    const areaSlug = unique(mappedArea ? mappedArea.slug : slug(areaLabel, slug(rawArea, 'area')))
+    const areaTitle = mappedArea ? mappedArea.title : capitalizeWords(areaLabel)
+    const areaFiles = {}
+    const sections = new Map()
+    for (const child of areas.get(rawArea) || []) {
+      const slash = child.indexOf('/')
+      if (slash < 0) {
+        const bytes = files.get(`kb/${rawArea}/${child}`)
+        if (bytes !== undefined) areaFiles[child] = bytes
+        continue
+      }
+      const section = child.slice(0, slash)
+      const inner = child.slice(slash + 1)
+      if (!section || !inner) continue
+      const list = sections.get(section) || []
+      list.push(inner)
+      sections.set(section, list)
+    }
+    spaces.push(knowledgeHubSpace({
+      slug: areaSlug, title: areaTitle, parent: rootSlug, context: { area: rawArea }, files: areaFiles,
+    }))
+    for (const rawSection of [...sections.keys()].sort()) {
+      const mappedSection = KNOWLEDGE_HUB_AREAS[rawSection]
+      const sectionLabel = hubSectionLabel(rawSection)
+      const sectionSlug = unique(`${areaSlug}-${mappedSection ? mappedSection.slug : slug(sectionLabel, slug(rawSection, 'section'))}`)
+      const sectionFiles = {}
+      for (const inner of sections.get(rawSection) || []) {
+        const bytes = files.get(`kb/${rawArea}/${rawSection}/${inner}`)
+        if (bytes !== undefined) sectionFiles[inner] = bytes
+      }
+      spaces.push(knowledgeHubSpace({
+        slug: sectionSlug, title: mappedSection ? mappedSection.title : sectionLabel,
+        parent: areaSlug, context: { area: rawArea, folder: rawSection }, files: sectionFiles,
+      }))
+    }
+  }
+  return spaces
+}
 
 function parseBundle(input, fallbackTitle) {
   let files = new Map()
@@ -333,6 +543,7 @@ function parseBundle(input, fallbackTitle) {
     }
     const meta = parseJson(local.get('space.json')) || {}
     const manifest = parseJson(local.get('.faberloom/harness.json'))
+    const references = parseReferences(parseJson(local.get('references.json')) || meta.references)
     const title = (typeof meta.title === 'string' && meta.title.trim()) || (typeof manifest?.scope?.title === 'string' && manifest.scope.title.trim()) || titleHint
     const instr = local.get('AGENTS.md') || local.get('CLAUDE.md')
     const instructions = instr ? stripBlock(textOf(instr)) : ''
@@ -373,7 +584,7 @@ function parseBundle(input, fallbackTitle) {
     }
     const workflows = []; const routines = []; const commands = {}; const outFiles = {}
     const excluded = ['.faberloom/', '.git/', '.github/', 'node_modules/', '.kimi/', '.kimi-code/', '.gemini/']
-    const skipFiles = new Set(['space.json', 'harness.json', 'CLAUDE.md', 'AGENTS.md', 'GEMINI.md', '.claude/settings.json'])
+    const skipFiles = new Set(['space.json', 'harness.json', 'references.json', 'CLAUDE.md', 'AGENTS.md', 'GEMINI.md', '.claude/settings.json'])
     for (const [rel, bytes] of local) {
       if (consumed.has(rel) || skipFiles.has(rel) || excluded.some(x => rel.startsWith(x))) continue
       if (rel.startsWith('.claude/agents/') || rel.startsWith('.claude/skills/') || rel.startsWith('.agents/')) continue
@@ -406,7 +617,7 @@ function parseBundle(input, fallbackTitle) {
       prompt: typeof meta.prompt === 'string' ? meta.prompt : instructions,
       inheritContext: meta.inheritContext !== false,
       agentName: typeof meta.agent === 'string' ? meta.agent : (typeof meta.agentName === 'string' ? meta.agentName : null),
-      agents, skills, workflows, routines, commands, files: outFiles,
+      agents, skills, workflows, routines, commands, files: outFiles, references,
     })
   }
   function addWithSubs(dir, slugHint, parent, title) {
@@ -479,6 +690,8 @@ function parseBundle(input, fallbackTitle) {
       const title = (typeof meta.title === 'string' && meta.title.trim()) || parseJson(files.get(`${prefixMeta}.faberloom/harness.json`))?.scope?.title || dirToSlug.get(dir)
       parseDir(dir, dirToSlug.get(dir), null, title, [])
     }
+  } else if (isKnowledgeHub(paths)) {
+    return parseKnowledgeHub(paths, files, fallbackTitle)
   } else if (paths.some(p => p.startsWith('spaces/')) && !paths.some(p => /^(agents|skills|commands|workflows|routines|files)\//.test(p))) {
     const children = new Set()
     for (const p of paths) {
@@ -504,6 +717,10 @@ function buildBundle(title, spaces) {
   for (const space of spaces) {
     const base = `spaces/${space.slug}`
     put(`${base}/space.json`, JSON.stringify({ schema: 1, title: space.title, parent: space.parent, context: space.context || {}, prompt: space.prompt || '', inheritContext: space.inheritContext !== false, ...(space.agentName ? { agent: space.agentName } : {}) }, null, 2) + '\n')
+    const refs = parseReferences(space.references)
+    if (['agents', 'spaces', 'routines', 'workflows'].some(key => Object.keys(refs[key]).length > 0)) {
+      put(`${base}/references.json`, JSON.stringify({ schema: 1, ...refs }, null, 2) + '\n')
+    }
     const lines = [`# ${space.title}`, '']
     if (space.prompt?.trim()) lines.push(space.prompt.trim(), '')
     const ctx = Object.entries(space.context || {}).sort(([a], [b]) => a.localeCompare(b))
@@ -635,7 +852,7 @@ function readLocalFolders(config, state) {
       }
     }
     const commands = {}; const outFiles = {}
-    const skipFiles = new Set(['AGENTS.md', 'CLAUDE.md', 'GEMINI.md', 'space.json', 'harness.json'])
+    const skipFiles = new Set(['AGENTS.md', 'CLAUDE.md', 'GEMINI.md', 'space.json', 'harness.json', 'references.json'])
     const childSpacePaths = new Set(childFolders.map(child => resolve(child)))
     for (const rel of walkFiles(folder, internalDirs, childSpacePaths)) {
       const first = rel.split('/')[0]
@@ -651,6 +868,7 @@ function readLocalFolders(config, state) {
       inheritContext: meta.inheritContext !== false,
       agentName: typeof meta.agent === 'string' ? meta.agent : null,
       agents, skills, workflows, routines, commands, files: outFiles, folder,
+      references: parseReferences(meta.references),
     }
     folders.push(spec)
     for (const child of childFolders) addSpace(child, slugName)
@@ -701,7 +919,7 @@ function importToFolders(config, parsed, state) {
       return lines.join('\n').trim() + '\n'
     })()
     target.set('CLAUDE.md', bytesOf(instructions)); target.set('AGENTS.md', bytesOf(instructions))
-    target.set('.faberloom/github-space.json', bytesOf(JSON.stringify({ schema: 1, slug: space.slug, title: space.title, parent: space.parent, context: space.context || {}, prompt: space.prompt || '', inheritContext: space.inheritContext !== false, ...(space.agentName ? { agent: space.agentName } : {}) }, null, 2) + '\n'))
+    target.set('.faberloom/github-space.json', bytesOf(JSON.stringify({ schema: 1, slug: space.slug, title: space.title, parent: space.parent, context: space.context || {}, prompt: space.prompt || '', inheritContext: space.inheritContext !== false, ...(space.agentName ? { agent: space.agentName } : {}), ...(space.references ? { references: parseReferences(space.references) } : {}) }, null, 2) + '\n'))
     const manifest = {
       version: 1, generatedAt: new Date().toISOString(), scope: { kind: 'space', id: space.slug, title: space.title },
       agents: (space.agents || []).map(a => ({ id: slug(a.name, 'agent'), name: a.name, file: `${slug(a.name, 'agent')}.md` })),
