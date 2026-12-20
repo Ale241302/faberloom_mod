@@ -307,6 +307,13 @@ duplicar en la VPS el espejo Python.
 - El checkpoint guarda por Space los agentes, skills, flujos y rutinas
   gestionados (por nombre) además del estado global de skills, y se actualiza
   también al exportar para que un import posterior detecte desapariciones.
+- En el producto (status, import, export y rutina), el harness local se acota a
+  los Spaces gestionados por el checkpoint más cualquier Space no archivado
+  cuya carpeta/Workspace esté dentro de `~/FaberLoom/Harness/<repo>/` (o de
+  `FABERLOOM_HARNESS_ROOT`); los Spaces antiguos fuera de esa raíz no se
+  cuentan, no se exportan y sus cambios no marcan el harness como pendiente.
+  Si el checkpoint no tiene Spaces y ninguno está dentro de la raíz (primer
+  uso), se incluyen todos los no archivados para permitir la primera subida.
 - El estado local del harness se guarda en
   `~/.dsh/.faberloom/github-harness/` (producto) o
   `~/.faberloom/github-harness-state.json` (script local). El script local del
