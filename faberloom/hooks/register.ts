@@ -1,4 +1,4 @@
-/**
+﻿/**
  * FaberLoom for Claude Code.
  *
  * A Space or Workspace folder carries the projection the product wrote:
@@ -46,7 +46,7 @@ async function persistGithubConfig($): Promise<void> {
 }
 
 /** Catalog generation this mod installs; a new value reinstalls once. */
-const CATALOG_VERSION = '0.2.3'
+const CATALOG_VERSION = '0.2.4'
 
 /** Storage key recording the catalog already installed. */
 const CATALOG_KEY = 'catalog.version'

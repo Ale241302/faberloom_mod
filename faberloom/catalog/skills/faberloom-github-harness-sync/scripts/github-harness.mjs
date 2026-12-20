@@ -502,17 +502,22 @@ function parseKnowledgeHub(paths, files, fallbackTitle) {
     spaces.push(knowledgeHubSpace({
       slug: areaSlug, title: areaTitle, parent: rootSlug, context: { area: rawArea }, files: areaFiles,
     }))
+    const sectionTitles = []
     for (const rawSection of [...sections.keys()].sort()) {
       const mappedSection = KNOWLEDGE_HUB_AREAS[rawSection]
       const sectionLabel = hubSectionLabel(rawSection)
       const sectionSlug = unique(`${areaSlug}-${mappedSection ? mappedSection.slug : slug(sectionLabel, slug(rawSection, 'section'))}`)
+      const titleBase = mappedSection ? mappedSection.title : sectionLabel
+      let sectionTitle = titleBase
+      for (let suffix = 2; sectionTitles.includes(sectionTitle); suffix += 1) sectionTitle = `${titleBase} (${suffix})`
+      sectionTitles.push(sectionTitle)
       const sectionFiles = {}
       for (const inner of sections.get(rawSection) || []) {
         const bytes = files.get(`kb/${rawArea}/${rawSection}/${inner}`)
         if (bytes !== undefined) sectionFiles[inner] = bytes
       }
       spaces.push(knowledgeHubSpace({
-        slug: sectionSlug, title: mappedSection ? mappedSection.title : sectionLabel,
+        slug: sectionSlug, title: sectionTitle,
         parent: areaSlug, context: { area: rawArea, folder: rawSection }, files: sectionFiles,
       }))
     }
@@ -644,7 +649,9 @@ function parseBundle(input, fallbackTitle) {
       metaByDir.set(dir, meta)
       const manifest = parseJson(files.get(`${prefix}.faberloom/harness.json`))
       const title = (typeof meta.title === 'string' && meta.title.trim()) || manifest?.scope?.title || (dir.split('/').pop() || fallbackTitle).replace(/-/g, ' ')
-      const base = slug(title, 'space'); let name = base; for (let n = 2; used.includes(name); n += 1) name = `${base}-${n}`
+      const metaSlug = typeof meta.slug === 'string' ? meta.slug.trim() : ''
+      const dirName = dir.split('/').pop() || ''
+      const base = slug(metaSlug || dirName || title, 'space'); let name = base; for (let n = 2; used.includes(name); n += 1) name = `${base}-${n}`
       used.push(name); dirToSlug.set(dir, name)
     }
     const parentOf = new Map()
