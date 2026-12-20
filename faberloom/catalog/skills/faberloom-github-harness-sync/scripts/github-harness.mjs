@@ -19,10 +19,11 @@ import { homedir } from 'node:os'
 import { basename, dirname, join, resolve, sep } from 'node:path'
 
 const API = (process.env.FABERLOOM_GITHUB_API || 'https://api.github.com').replace(/\/$/, '')
-const MAX_BLOB = 95 * 1024 * 1024
+const MAX_BLOB = 100 * 1024 * 1024
 // Files larger than this are stored as content-addressed chunks under
 // harness/.chunks/<sha256>/part-NNNNN with their layout in harness/.large.json.
-const CHUNK_BYTES = 48 * 1024 * 1024
+// 32 MiB keeps the base64 JSON upload body below GitHub's API gateway limit.
+const CHUNK_BYTES = 32 * 1024 * 1024
 const internalDirs = new Set(['.git', 'node_modules', '.faberloom', '.claude', '.agents', '.kimi', '.kimi-code', '.gemini'])
 
 function die(message, code = 1) {
@@ -185,10 +186,35 @@ async function remoteMeta(config) {
   return { head: head.head, treeSha: head.treeSha, entries, digest: entries.size ? treeDigest(entries) : null, prefix }
 }
 async function downloadBlob(config, sha) {
-  const blob = await github(config.token, `/repos/${config.repo}/git/blobs/${sha}`)
-  if (!blob || typeof blob.content !== 'string') die('GitHub devolvió un archivo sin contenido.')
-  if (typeof blob.size === 'number' && blob.size > MAX_BLOB) die('Un archivo del harness supera el máximo de GitHub para un bloque sin dividir.')
-  return blob.encoding === 'base64' ? new Uint8Array(Buffer.from(blob.content.replace(/\s/g, ''), 'base64')) : bytesOf(blob.content)
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    let response
+    try {
+      response = await fetch(`${API}/repos/${config.repo}/git/blobs/${sha}`, {
+        headers: {
+          Accept: 'application/vnd.github.raw+json',
+          Authorization: `Bearer ${config.token}`,
+          'User-Agent': 'FaberLoom-Harness-CLI',
+          'X-GitHub-Api-Version': '2022-11-28',
+        },
+      })
+    } catch (error) {
+      if (attempt < 2) { await new Promise(r => setTimeout(r, 400 * (attempt + 1))); continue }
+      die(`No se pudo contactar con GitHub: ${error.message}`)
+    }
+    if (response.ok) {
+      const declared = Number(response.headers.get('content-length') || '')
+      if (Number.isFinite(declared) && declared > MAX_BLOB) die('Un archivo supera el máximo de 100 MB de GitHub.')
+      const bytes = new Uint8Array(await response.arrayBuffer())
+      if (bytes.byteLength > MAX_BLOB) die('Un archivo supera el máximo de 100 MB de GitHub.')
+      return bytes
+    }
+    if (response.status === 401) die('GitHub rechazó el token (401).')
+    if (response.status === 403) die('El token no tiene permiso o se agotó la cuota de GitHub (403).')
+    if (response.status === 404) die('No se encontró el repositorio o la rama (404).')
+    if (response.status === 409 || response.status === 422) die('La rama cambió mientras se escribía; vuelve a intentar.')
+    if (response.status >= 500 && attempt < 2) { await new Promise(r => setTimeout(r, 600 * (attempt + 1))); continue }
+    die(`GitHub respondió ${response.status}.`)
+  }
 }
 function joinBytes(parts) {
   return new Uint8Array(Buffer.concat(parts.map(part => Buffer.from(part.buffer, part.byteOffset, part.byteLength))))
@@ -428,10 +454,22 @@ function knowledgeHubSpace(fields) {
     files: fields.files, references: emptyReferences(),
   }
 }
+function hubDir() { return { files: {}, dirs: new Map() } }
+function insertHubFile(root, rel, bytes) {
+  const segments = String(rel || '').split('/').filter(part => part.length > 0)
+  if (!segments.length) return
+  let current = root
+  for (const dir of segments.slice(0, -1)) {
+    let next = current.dirs.get(dir)
+    if (!next) { next = hubDir(); current.dirs.set(dir, next) }
+    current = next
+  }
+  current.files[segments[segments.length - 1]] = bytes
+}
 // Knowledge hub layout: root Space takes CLAUDE.md and every file outside kb/,
-// each kb/<area>/ is a child Space and each immediate subfolder inside an area
-// is a sub-Space. Files stay documents; no agents, skills, workflows or routines
-// are inferred from knowledge folders.
+// each kb/<area>/ is a child Space and every folder level below an area is a
+// nested sub-Space of the folder that contains it. Files stay documents; no
+// agents, skills, workflows or routines are inferred from knowledge folders.
 function parseKnowledgeHub(paths, files, fallbackTitle) {
   const spaces = []
   const used = []
@@ -459,9 +497,11 @@ function parseKnowledgeHub(paths, files, fallbackTitle) {
       const area = rest.slice(0, slash)
       const child = rest.slice(slash + 1)
       if (!area || !child) continue
-      const list = areas.get(area) || []
-      list.push(child)
-      areas.set(area, list)
+      const bytes = files.get(p)
+      if (bytes === undefined) continue
+      let tree = areas.get(area)
+      if (!tree) { tree = hubDir(); areas.set(area, tree) }
+      insertHubFile(tree, child, bytes)
       continue
     }
     const slash = p.indexOf('/')
@@ -478,49 +518,35 @@ function parseKnowledgeHub(paths, files, fallbackTitle) {
     slug: rootSlug, title: heading || fallbackTitle, parent: null,
     context: { layout: 'knowledge-hub', repo: fallbackTitle }, prompt: rootPrompt, files: rootFiles,
   }))
+  const emitChildren = (parent, parentSlug, folderPrefix, rawArea) => {
+    const childTitles = []
+    for (const rawSection of [...parent.dirs.keys()].sort()) {
+      const node = parent.dirs.get(rawSection) || hubDir()
+      const mappedSection = KNOWLEDGE_HUB_AREAS[rawSection]
+      const sectionLabel = hubSectionLabel(rawSection)
+      const sectionSlug = unique(`${parentSlug}-${mappedSection ? mappedSection.slug : slug(sectionLabel, slug(rawSection, 'section'))}`)
+      const titleBase = mappedSection ? mappedSection.title : sectionLabel
+      let sectionTitle = titleBase
+      for (let suffix = 2; childTitles.includes(sectionTitle); suffix += 1) sectionTitle = `${titleBase} (${suffix})`
+      childTitles.push(sectionTitle)
+      const folder = folderPrefix ? `${folderPrefix}/${rawSection}` : rawSection
+      spaces.push(knowledgeHubSpace({
+        slug: sectionSlug, title: sectionTitle,
+        parent: parentSlug, context: { area: rawArea, folder }, files: { ...node.files },
+      }))
+      emitChildren(node, sectionSlug, folder, rawArea)
+    }
+  }
   for (const rawArea of [...areas.keys()].sort()) {
+    const tree = areas.get(rawArea) || hubDir()
     const mappedArea = KNOWLEDGE_HUB_AREAS[rawArea]
     const areaLabel = hubSectionLabel(rawArea)
     const areaSlug = unique(mappedArea ? mappedArea.slug : slug(areaLabel, slug(rawArea, 'area')))
     const areaTitle = mappedArea ? mappedArea.title : capitalizeWords(areaLabel)
-    const areaFiles = {}
-    const sections = new Map()
-    for (const child of areas.get(rawArea) || []) {
-      const slash = child.indexOf('/')
-      if (slash < 0) {
-        const bytes = files.get(`kb/${rawArea}/${child}`)
-        if (bytes !== undefined) areaFiles[child] = bytes
-        continue
-      }
-      const section = child.slice(0, slash)
-      const inner = child.slice(slash + 1)
-      if (!section || !inner) continue
-      const list = sections.get(section) || []
-      list.push(inner)
-      sections.set(section, list)
-    }
     spaces.push(knowledgeHubSpace({
-      slug: areaSlug, title: areaTitle, parent: rootSlug, context: { area: rawArea }, files: areaFiles,
+      slug: areaSlug, title: areaTitle, parent: rootSlug, context: { area: rawArea }, files: { ...tree.files },
     }))
-    const sectionTitles = []
-    for (const rawSection of [...sections.keys()].sort()) {
-      const mappedSection = KNOWLEDGE_HUB_AREAS[rawSection]
-      const sectionLabel = hubSectionLabel(rawSection)
-      const sectionSlug = unique(`${areaSlug}-${mappedSection ? mappedSection.slug : slug(sectionLabel, slug(rawSection, 'section'))}`)
-      const titleBase = mappedSection ? mappedSection.title : sectionLabel
-      let sectionTitle = titleBase
-      for (let suffix = 2; sectionTitles.includes(sectionTitle); suffix += 1) sectionTitle = `${titleBase} (${suffix})`
-      sectionTitles.push(sectionTitle)
-      const sectionFiles = {}
-      for (const inner of sections.get(rawSection) || []) {
-        const bytes = files.get(`kb/${rawArea}/${rawSection}/${inner}`)
-        if (bytes !== undefined) sectionFiles[inner] = bytes
-      }
-      spaces.push(knowledgeHubSpace({
-        slug: sectionSlug, title: sectionTitle,
-        parent: areaSlug, context: { area: rawArea, folder: rawSection }, files: sectionFiles,
-      }))
-    }
+    emitChildren(tree, areaSlug, '', rawArea)
   }
   return spaces
 }

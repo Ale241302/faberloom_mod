@@ -32,14 +32,17 @@ harness/.chunks/<sha256>/part-00000, part-00001, ...   (solo archivos grandes)
 harness/.large.json                (ruta lógica → {size, sha256, chunks})
 ```
 
-No hay límite de 95 MB para el harness: los archivos mayores a 48 MB se
-dividen en partes de 48 MB bajo `harness/.chunks/<sha256>/part-NNNNN` y su
+No hay límite práctico de tamaño para el harness: los archivos mayores a 32 MB
+se dividen en partes de 32 MB bajo `harness/.chunks/<sha256>/part-NNNNN` y su
 tamaño, hash y lista de partes quedan en `harness/.large.json`. Al leer, las
 partes se reensamblan y se verifican tamaño y sha256; `.large.json` y
-`.chunks/` son internos y no aparecen como archivos del harness.
-`github-chunk-missing`, `github-chunk-size-mismatch` y
-`github-chunk-hash-mismatch` señalan una parte ausente o corrupta. El script
-del mod de Claude y el plugin npm usan el mismo formato.
+`.chunks/` son internos y no aparecen como archivos del harness. Las lecturas
+de un blob individual usan el media type `application/vnd.github.raw+json`,
+que soporta blobs de hasta 100 MB (el máximo de GitHub para un archivo sin
+dividir) sin el sobre de base64. `github-chunk-missing`,
+`github-chunk-size-mismatch` y `github-chunk-hash-mismatch` señalan una parte
+ausente o corrupta. El script del mod de Claude y el plugin npm usan el mismo
+formato.
 
 `references.json` guarda, por Space, el mapa de ids internos exportados a su
 nombre o slug: `agents` (id → nombre), `spaces` (id → slug), `routines`
@@ -101,15 +104,20 @@ en un árbol de Spaces con todos los archivos visibles en **Archivos**:
   `extra-data`, título `Extra Data`). Los archivos directamente dentro del
   área van a su Space con ruta relativa al área (`IDX_RANAWALK.md`,
   `DASHBOARD_SNAPSHOT.md`).
-- **Sub-Spaces:** cada subdirectorio inmediato dentro de un área (p. ej.
-  `kb/3_faberloom/SPEC_/`, `kb/3_faberloom/workflows/`,
-  `kb/_archive/1_ranawalk/`) crea un sub-Space hijo del área con slug
-  `${slugArea}-${slugSeccion}` (`faberloom-spec`, `faberloom-workflows`,
-  `archivo-ranawalk`) y título = nombre de la carpeta sin guion bajo final
-  (`SPEC`, `ENT`, `workflows`). Dentro de `_archive`, una carpeta que coincide
-  con un área conocida usa su título mapeado (p. ej. `1_ranawalk` → `Rana
-  Walk`). Todos los archivos de la carpeta, recursivamente, van al sub-Space
-  con ruta relativa a ella (`nested/plan.md`, `docs/Plan/viejo.md`).
+- **Sub-Spaces recursivos:** cada carpeta dentro de un área, a cualquier
+  profundidad, crea su propio sub-Space hijo de la carpeta que la contiene
+  (p. ej. `kb/3_faberloom/SPEC_/` → `faberloom-spec`,
+  `kb/3_faberloom/workflows/` → `faberloom-workflows`,
+  `kb/3_faberloom/SPEC_/nested/` → `faberloom-spec-nested`,
+  `kb/_archive/1_ranawalk/docs/Plan/` → `archivo-ranawalk-docs-plan`). El
+  slug es `${slugPadre}-${slugCarpeta}` y el título es el nombre de la carpeta
+  sin guion bajo final (`SPEC`, `ENT`, `workflows`; hermanos con el mismo
+  título reciben ` (2)`, ` (3)`...). Dentro de `_archive`, una carpeta que
+  coincide con un área conocida usa su título mapeado (p. ej. `1_ranawalk` →
+  `Rana Walk`). Los archivos directamente dentro de cada carpeta van a su
+  Space con ruta relativa a esa carpeta; las subcarpetas nunca se quedan como
+  rutas sueltas dentro del padre. El contexto de cada Space es `{ area, folder:
+  "<ruta relativa dentro del área>" }`.
 - **Solo documentos:** las carpetas de conocimiento como `SKILL_/` son
   documentos en su sub-Space; el import no inventa agentes, skills, flujos ni
   rutinas a partir de ellas. Los binarios se conservan con sus bytes.
@@ -247,7 +255,7 @@ mismo formato que usa `python/memory_index/github_sync/sync.py` en la VPS:
 index/...                   generación del índice (sin fts/, .build-*, .lock, .tmp-*, .CURRENT-*)
 overlay/objects.json        bóveda: artifacts-vault/** y knowledge/**
 minio/<clave>               objetos del bucket bajo el prefijo configurado
-chunks/<sha256>/part-00000  archivos mayores a 48 MB
+chunks/<sha256>/part-00000  archivos mayores a 32 MB
 manifests/large.json        ruta lógica → {size, sha256, chunks}
 ```
 
@@ -315,9 +323,10 @@ duplicar en la VPS el espejo Python.
 - `github-chunk-missing` / `github-chunk-size-mismatch` /
   `github-chunk-hash-mismatch`: falta una parte de un archivo grande o no
   coincide; volver a subir el harness (los archivos grandes se dividen solos
-  en partes de 48 MB) o corregir el manifiesto.
+  en partes de 32 MB) o corregir el manifiesto.
 - `github-harness-file-too-large`: un único blob sin dividir supera el máximo
-  de GitHub; el formato nuevo ya divide el harness automáticamente.
+  de 100 MB de GitHub; el formato nuevo ya divide el harness automáticamente
+  y la lectura directa admite hasta 100 MB.
 - `github-harness-diverged` / `github-harness-remote-ahead` /
   `github-harness-local-changes`: pedir confirmación y decidir traer o subir.
 - Espejo local: `github-remote-ahead` y `github-local-changes` piden
